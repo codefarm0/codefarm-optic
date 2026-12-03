@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org" th:replace="~{optic/layout :: page('Config', 'config', ~{::#page})}">
+<body>
+<div id="page" class="page">
+  <header class="page-header">
+    <div>
+      <h1 class="page-title">Config</h1>
+      <div class="page-sub"><span>Effective Optic configuration and detected features (read-only)</span></div>
+    </div>
+  </header>
+
+  <section class="card rise" aria-label="Features">
+    <div class="card-head"><h2 class="card-title">Features</h2></div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th scope="col">Feature</th><th scope="col">Status</th><th scope="col">Details</th></tr></thead>
+        <tbody>
+        <tr th:each="feature : ${report.features()}">
+          <td th:text="${feature.name()}">traces</td>
+          <td><span class="badge" th:classappend="${feature.active()} ? 'ok' : 'error'" th:text="${feature.active()} ? 'Active' : 'Off'">Active</span></td>
+          <td th:text="${feature.detail()}">detail</td>
+        </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card rise" aria-label="Effective settings">
+    <div class="card-head">
+      <h2 class="card-title">Settings</h2>
+      <span class="card-note">Change these in application.yml under <span class="mono">optic.*</span></span>
+    </div>
+    <dl class="config-list">
+      <th:block th:each="entry : ${report.properties()}">
+        <dt th:text="${entry.key()}">optic.enabled</dt>
+        <dd th:text="${entry.value()}">true</dd>
+      </th:block>
+    </dl>
+  </section>
+</div>
+</body>
+</html>

@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<body>
+<!-- One dark business metric card (design: Codefarm Optic UX, business row). Expects 'card'. -->
+<a class="dark-card rise business-card" th:fragment="card(card)" th:href="@{${ui.href('/business', 'metric', card.name())}}">
+  <span class="key" th:text="${card.name()}">orders.placed</span>
+  <th:block th:switch="${card.type().name()}">
+    <span class="value" th:case="'TIMER'" th:text="${fmt.duration(card.p95())}">0 ms</span>
+    <span class="value" th:case="*" th:text="${fmt.number(card.value())}">0</span>
+  </th:block>
+  <svg class="spark" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true">
+    <path class="draw" th:attr="d=${fmt.sparkline(card.series())}" fill="none" stroke="#B9C8FF" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+  </svg>
+  <span class="note" th:switch="${card.type().name()}">
+    <th:block th:case="'COUNTER'" th:text="|counter · ${fmt.rate(card.perMinute())}/min|">counter</th:block>
+    <th:block th:case="'GAUGE'">gauge · current value</th:block>
+    <th:block th:case="'TIMER'" th:text="|p95 · ${fmt.count(T(java.lang.Math).round(card.value()))} calls · mean ${fmt.duration(card.mean())}|">timer</th:block>
+  </span>
+  <span class="note" th:if="${!card.breakdown().isEmpty()}">
+    <th:block th:each="share, stat : ${card.breakdown()}"
+              th:text="|${stat.first ? share.key() + ' ' : ''}${share.value()} ${fmt.percent(share.share())}%${stat.last ? '' : ' · '}|">tag</th:block>
+  </span>
+</a>
+</body>
+</html>

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org" th:replace="~{optic/layout :: page('Instances', 'instances', ~{::#page})}">
+<body>
+<div id="page" class="page">
+  <header class="page-header">
+    <div>
+      <h1 class="page-title">Instances</h1>
+      <div class="page-sub">
+        <span class="live-dot ping" aria-hidden="true"></span>
+        <span>Application instances reporting to this Optic store</span>
+      </div>
+    </div>
+  </header>
+
+  <section id="instances-table" class="card" th:fragment="table"
+           th:hx-get="@{${ui.href('/fragments/instances')}}" hx-trigger="every 10s" hx-swap="outerHTML">
+    <div class="table-wrap" th:if="${!rows.isEmpty()}">
+      <table class="table">
+        <thead>
+        <tr>
+          <th scope="col">Instance</th>
+          <th scope="col">Host</th>
+          <th scope="col" class="num">Port</th>
+          <th scope="col">Version</th>
+          <th scope="col" class="num">Uptime</th>
+          <th scope="col" class="num">Last heartbeat</th>
+          <th scope="col">Status</th>
+        </tr>
+        </thead>
+        <tbody>
+        <tr th:each="row : ${rows}">
+          <td class="mono" th:text="${row.key()}">app@host:8080</td>
+          <td th:text="${row.host()}">host</td>
+          <td class="num" th:text="${row.port() < 0 ? '–' : row.port()}">8080</td>
+          <td th:text="${row.version() != null ? row.version() : '–'}">1.0</td>
+          <td class="num" th:text="${fmt.elapsed(row.uptime(now))}">1 h</td>
+          <td class="num" th:text="|${fmt.elapsed(row.silence())} ago|">2s ago</td>
+          <td><span class="badge ok">Healthy</span></td>
+        </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="empty" th:if="${rows.isEmpty()}">No instance has sent a heartbeat in the last minute.</p>
+    <p class="card-note">In embedded mode this is the local instance. Shared stores (v2) list every instance of the application.</p>
+  </section>
+</div>
+</body>
+</html>

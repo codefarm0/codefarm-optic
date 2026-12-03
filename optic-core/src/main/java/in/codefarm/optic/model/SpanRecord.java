@@ -1,0 +1,46 @@
+package in.codefarm.optic.model;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
+
+/** A finished span. Attribute limits (32 attributes, 256 chars per value) are applied by the span mapper. */
+public record SpanRecord(
+        String traceId,
+        String spanId,
+        @Nullable String parentSpanId,
+        String name,
+        SpanKind kind,
+        InstanceId instance,
+        Instant start,
+        Duration duration,
+        SpanStatus status,
+        @Nullable String errorType,
+        @Nullable String errorMessage,
+        Map<String, String> attributes) {
+
+    public static final int MAX_ATTRIBUTES = 32;
+    public static final int MAX_ATTRIBUTE_VALUE_LENGTH = 256;
+
+    public SpanRecord {
+        Objects.requireNonNull(traceId, "traceId");
+        Objects.requireNonNull(spanId, "spanId");
+        Objects.requireNonNull(name, "name");
+        Objects.requireNonNull(kind, "kind");
+        Objects.requireNonNull(instance, "instance");
+        Objects.requireNonNull(start, "start");
+        Objects.requireNonNull(duration, "duration");
+        Objects.requireNonNull(status, "status");
+        attributes = Map.copyOf(attributes);
+    }
+
+    public Instant end() {
+        return start.plus(duration);
+    }
+
+    public boolean isError() {
+        return status == SpanStatus.ERROR;
+    }
+}

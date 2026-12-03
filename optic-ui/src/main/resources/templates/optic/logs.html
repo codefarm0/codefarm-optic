@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org" th:replace="~{optic/layout :: page('Logs', 'logs', ~{::#page})}">
+<body>
+<div id="page" class="page">
+  <header class="page-header">
+    <div>
+      <h1 class="page-title">Logs</h1>
+      <div class="page-sub">
+        <span class="live-dot ping" aria-hidden="true"></span>
+        <span>Live tail of recent log events, newest first</span>
+      </div>
+    </div>
+    <div th:replace="~{optic/fragments/controls :: controls}"></div>
+  </header>
+
+  <form class="card filters" method="get" th:action="@{${ui.path() + '/logs'}}" aria-label="Log filters">
+    <input type="hidden" name="range" th:value="${ui.range().label()}">
+    <input type="hidden" name="instance" th:if="${ui.instance() != null}" th:value="${ui.instance()}">
+    <label class="sr-only" for="level">Minimum level</label>
+    <select id="level" name="level" class="select">
+      <option value="" th:selected="${level == ''}">All levels</option>
+      <option th:each="l : ${levels}" th:value="${l.name()}" th:text="|${l.name()} and above|" th:selected="${l.name() == level}">INFO</option>
+    </select>
+    <label class="sr-only" for="q">Search text</label>
+    <input id="q" name="q" class="input" type="search" placeholder="Search message or logger" th:value="${q}">
+    <label class="sr-only" for="traceId">Trace id</label>
+    <input id="traceId" name="traceId" class="input mono" type="search" placeholder="Trace id" th:value="${traceId}">
+    <button class="button primary" type="submit">Search</button>
+    <button class="button" type="button" aria-pressed="false" data-pause-target="logs-console" th:if="${live}">Pause</button>
+  </form>
+
+  <section id="logs-console" class="card" th:fragment="console" aria-label="Log lines"
+           th:hx-get="${live} ? @{${ui.href('/fragments/logs', 'level', level, 'q', q) + (traceId == '' ? '' : '&traceId=' + #uris.escapeQueryParam(traceId))}} : null"
+           th:attr="hx-trigger=${live} ? 'every 3s' : null, hx-swap=${live} ? 'outerHTML' : null">
+    <div class="console" th:if="${!page.lines().isEmpty()}">
+      <div class="console-inner">
+        <div class="log-line" th:each="line : ${page.lines()}">
+          <span class="t" th:text="${fmt.timeMillis(line.timestamp())}" th:title="${fmt.dateTime(line.timestamp())}">time</span>
+          <span class="lvl" th:classappend="${line.level().name()}" th:text="${line.level().name()}">INFO</span>
+          <span class="ref">
+            <a th:if="${line.traceId() != null}" th:href="@{${ui.traceHref(line.traceId())}}"
+               th:title="|Open trace ${line.traceId()}|" th:text="${fmt.shortId(line.traceId())}">trace</a>
+          </span>
+          <span class="msg"><span class="muted" th:text="|${line.shortLogger()} |">Logger</span><span th:text="${line.message()}">message</span></span>
+          <pre class="stack" th:if="${line.stackTraceHead() != null}" th:text="${line.stackTraceHead()}">stack</pre>
+        </div>
+      </div>
+    </div>
+    <p class="empty" th:if="${page.lines().isEmpty()}">No log lines match. Optic captures INFO and above by default (optic.logs.min-level).</p>
+    <div class="card-head" th:if="${page.nextBefore() != null or !live}">
+      <a th:if="${!live}" th:href="@{${ui.href('/logs', 'level', level, 'q', q)}}">← Back to live tail</a>
+      <a th:if="${page.nextBefore() != null}"
+         th:href="@{${ui.href('/logs', 'level', level, 'q', q) + '&before=' + #uris.escapeQueryParam(page.nextBefore().toString()) + (traceId == '' ? '' : '&traceId=' + #uris.escapeQueryParam(traceId))}}">Older lines →</a>
+    </div>
+  </section>
+</div>
+</body>
+</html>

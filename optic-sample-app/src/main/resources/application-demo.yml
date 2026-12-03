@@ -1,0 +1,5 @@
+# Demo profile: open the Optic UI to every client and enable the load generator (/demo/load).
+# Never use optic.ui.access=ANY in production.
+optic:
+  ui:
+    access: ANY

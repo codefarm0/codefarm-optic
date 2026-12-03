@@ -1,0 +1,7 @@
+# Optic auto-configurations (LLD §4.2).
+in.codefarm.optic.autoconfigure.OpticCoreAutoConfiguration
+in.codefarm.optic.autoconfigure.OpticHttpAutoConfiguration
+in.codefarm.optic.autoconfigure.OpticUiAutoConfiguration
+in.codefarm.optic.autoconfigure.OpticTracingAutoConfiguration
+in.codefarm.optic.autoconfigure.OpticLoggingAutoConfiguration
+in.codefarm.optic.autoconfigure.OpticBusinessAutoConfiguration

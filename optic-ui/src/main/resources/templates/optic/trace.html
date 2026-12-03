@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org" th:replace="~{optic/layout :: page(${trace.summary().rootName()}, 'traces', ~{::#page})}">
+<body>
+<div id="page" class="page" th:with="summary=${trace.summary()}">
+  <header class="page-header rise">
+    <div>
+      <nav class="breadcrumb" aria-label="Breadcrumb">
+        <a th:href="@{${ui.href('')}}">Overview</a><span aria-hidden="true">/</span>
+        <a th:href="@{${ui.href('/traces')}}">Traces</a><span aria-hidden="true">/</span>
+        <span class="mono" th:text="${fmt.shortId(summary.traceId())}">id</span>
+      </nav>
+      <h1 class="page-title title-row">
+        <span class="mono" th:text="${summary.rootName()}">root</span>
+        <span class="badge" th:classappend="${summary.error()} ? 'error' : 'ok'"
+              th:text="|${summary.error() ? 'Error' : 'OK'} · ${fmt.duration(summary.duration())}|">OK</span>
+      </h1>
+      <div class="page-sub">
+        <span th:text="${fmt.dateTime(summary.start())}">time</span><span aria-hidden="true">·</span>
+        <span class="mono" th:text="${summary.instanceKey()}">instance</span><span aria-hidden="true">·</span>
+        <span th:text="|${summary.spanCount()} spans|">spans</span>
+      </div>
+    </div>
+    <div class="controls">
+      <button class="button" type="button" th:data-copy="${summary.traceId()}">Copy trace ID</button>
+      <a class="button primary" th:if="${summary.route() != null}" th:href="@{${ui.href('/traces', 'route', summary.route())}}">Other traces of this route</a>
+    </div>
+  </header>
+
+  <section class="trace-layout">
+    <div class="card waterfall rise" aria-label="Span waterfall">
+      <div class="card-head">
+        <h2 class="card-title">Span waterfall</h2>
+        <div class="waterfall-scale" aria-hidden="true">
+          <span>0</span><span>·</span><span th:text="${fmt.duration(summary.duration().dividedBy(2))}">half</span><span>·</span>
+          <span th:text="${fmt.duration(summary.duration())}">total</span>
+        </div>
+      </div>
+      <div>
+        <a class="span-row" th:each="span : ${trace.spans()}"
+           th:href="@{${ui.href('/traces/' + summary.traceId(), 'span', span.spanId())}}"
+           th:hx-get="@{${ui.href('/fragments/span', 'traceId', summary.traceId(), 'spanId', span.spanId())}}"
+           hx-target="#span-panel" hx-swap="outerHTML"
+           th:attr="aria-pressed=${span.spanId() == selected.spanId()} ? 'true' : 'false'">
+          <span class="span-name" th:style="${span.indentStyle()}" th:text="${span.name()}">span</span>
+          <span class="span-track"><span class="span-bar grow" th:classappend="${span.error()} ? 'error'" th:style="${span.barStyle()}"></span></span>
+          <span class="span-duration" th:text="${fmt.duration(span.duration())}">0 ms</span>
+        </a>
+      </div>
+    </div>
+
+    <aside id="span-panel" class="span-panel rise" aria-live="polite" th:fragment="panel">
+      <span class="label">Selected span</span>
+      <h2 th:text="${selected.name()}">span</h2>
+      <div class="chips">
+        <span class="badge" th:classappend="${selected.error()} ? 'error' : 'ok'" th:text="${selected.error()} ? 'Error' : 'OK'">OK</span>
+        <span class="chip" th:text="${fmt.duration(selected.duration())}">0 ms</span>
+        <span class="chip" th:text="${#strings.toLowerCase(selected.kind().name())}">server</span>
+        <span class="chip mono" th:text="${fmt.shortId(selected.spanId())}">id</span>
+      </div>
+      <dl th:if="${!selected.attributes().isEmpty()}">
+        <th:block th:each="attribute : ${selected.attributes()}">
+          <dt th:text="${attribute.key}">key</dt>
+          <dd th:text="${attribute.value}">value</dd>
+        </th:block>
+      </dl>
+      <div class="span-error" th:if="${selected.error()}">
+        <strong th:text="${selected.errorType() != null ? selected.errorType() : 'Error'}">Error</strong>
+        <span th:if="${selected.errorMessage() != null}" th:text="${selected.errorMessage()}">message</span>
+      </div>
+    </aside>
+  </section>
+
+  <section id="logs" class="card rise" aria-label="Logs for this trace">
+    <div class="card-head">
+      <h2 class="card-title">Logs for this trace</h2>
+      <span class="card-note">Matched on traceId from the MDC</span>
+    </div>
+    <div class="console" th:if="${!trace.logs().isEmpty()}">
+      <div class="console-inner">
+        <div class="log-line" th:each="line : ${trace.logs()}">
+          <span class="t" th:text="${fmt.timeMillis(line.timestamp())}">time</span>
+          <span class="lvl" th:classappend="${line.level().name()}" th:text="${line.level().name()}">INFO</span>
+          <span class="ref">
+            <a th:if="${line.spanId() != null}" th:href="@{${ui.href('/traces/' + summary.traceId(), 'span', line.spanId())}}"
+               th:text="${fmt.shortId(line.spanId())}">span</a>
+          </span>
+          <span class="msg"><span class="muted" th:text="|${line.shortLogger()} |">Logger</span><span th:text="${line.message()}">message</span></span>
+          <pre class="stack" th:if="${line.stackTraceHead() != null}" th:text="${line.stackTraceHead()}">stack</pre>
+        </div>
+      </div>
+    </div>
+    <p class="empty" th:if="${trace.logs().isEmpty()}">No log lines carry this trace id.</p>
+  </section>
+</div>
+</body>
+</html>

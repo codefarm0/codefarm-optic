@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org" th:replace="~{optic/layout :: page(${endpoint.label()}, 'endpoints', ~{::#page})}">
+<body>
+<div id="page" class="page" th:with="summary=${detail.summary()}">
+  <header class="page-header">
+    <div>
+      <nav class="breadcrumb" aria-label="Breadcrumb">
+        <a th:href="@{${ui.href('')}}">Overview</a><span aria-hidden="true">/</span>
+        <a th:href="@{${ui.href('/endpoints')}}">Endpoints</a><span aria-hidden="true">/</span>
+        <span class="mono" th:text="${endpoint.route()}">route</span>
+      </nav>
+      <h1 class="page-title mono" th:text="${endpoint.label()}">GET /</h1>
+    </div>
+    <div th:replace="~{optic/fragments/controls :: controls}"></div>
+  </header>
+
+  <section class="grid-kpi" aria-label="Key metrics">
+    <div class="kpi rise">
+      <span class="kpi-label">Throughput</span>
+      <div class="kpi-value"><span class="kpi-number" th:text="${fmt.rate(summary.perMinute())}">0</span><span class="kpi-unit">req/min</span></div>
+      <span class="kpi-note" th:text="|${fmt.count(summary.requests())} requests|">0</span>
+    </div>
+    <div class="kpi rise">
+      <span class="kpi-label">p95 latency</span>
+      <div class="kpi-value"><span class="kpi-number" th:text="${fmt.durationNumber(summary.p95())}">0</span><span class="kpi-unit" th:text="${fmt.durationUnit(summary.p95())}">ms</span></div>
+      <span class="kpi-note" th:text="|p50 ${fmt.duration(summary.p50())}|">p50</span>
+    </div>
+    <div class="kpi rise">
+      <span class="kpi-label">p99 latency</span>
+      <div class="kpi-value"><span class="kpi-number" th:text="${fmt.durationNumber(summary.p99())}">0</span><span class="kpi-unit" th:text="${fmt.durationUnit(summary.p99())}">ms</span></div>
+      <span class="kpi-note">tail latency</span>
+    </div>
+    <div class="kpi rise">
+      <span class="kpi-label">Error rate</span>
+      <div class="kpi-value"><span class="kpi-number" th:text="${fmt.percent(summary.errorRate())}">0</span><span class="kpi-unit">%</span></div>
+      <span class="kpi-note" th:classappend="${summary.serverErrors() > 0} ? 'bad'"
+            th:text="|${fmt.count(summary.serverErrors())} server · ${fmt.count(summary.clientErrors())} client|">0</span>
+    </div>
+  </section>
+
+  <section class="card rise">
+    <div class="card-head">
+      <h2 class="card-title">Latency percentiles</h2>
+      <div class="legend" aria-hidden="true">
+        <span><span class="swatch p50"></span>p50</span><span><span class="swatch p95"></span>p95</span><span><span class="swatch p99"></span>p99</span>
+      </div>
+    </div>
+    <div class="chart" role="img" aria-label="Latency percentiles for this endpoint"
+         th:data-series-url="@{${ui.seriesHref('latency', endpoint)}}" data-refresh="10">
+      <div class="chart-empty" hidden>No traffic in this range yet</div>
+    </div>
+  </section>
+
+  <section class="grid-2">
+    <div class="card rise">
+      <div class="card-head"><h2 class="card-title">Throughput</h2><span class="card-note">requests per second</span></div>
+      <div class="chart" role="img" aria-label="Throughput for this endpoint" data-height="180"
+           th:data-series-url="@{${ui.seriesHref('throughput', endpoint)}}" data-refresh="10">
+        <div class="chart-empty" hidden>No traffic in this range yet</div>
+      </div>
+    </div>
+    <div class="card rise">
+      <div class="card-head"><h2 class="card-title">Server errors</h2><span class="card-note">% of requests</span></div>
+      <div class="chart" role="img" aria-label="Server error rate for this endpoint" data-height="180"
+           th:data-series-url="@{${ui.seriesHref('errors', endpoint)}}" data-refresh="10">
+        <div class="chart-empty" hidden>No errors in this range</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="grid-2">
+    <div class="card rise">
+      <div class="card-head"><h2 class="card-title">Responses</h2></div>
+      <div class="bar-list">
+        <div class="bar-row" th:each="outcome : ${detail.outcomes()}">
+          <div class="bar-label">
+            <span th:text="${outcome.outcome().name() == 'SUCCESS' ? 'Success' : (outcome.outcome().name() == 'CLIENT_ERROR' ? 'Client errors (4xx)' : 'Server errors (5xx)')}">Success</span>
+            <span class="muted" th:text="|${fmt.count(outcome.count())} · ${fmt.percent(outcome.share())}%|">0</span>
+          </div>
+          <div class="track"><span class="fill grow"
+               th:classappend="${outcome.outcome().name() == 'SUCCESS'} ? 'success' : (${outcome.outcome().name() == 'SERVER_ERROR'} ? 'warning')"
+               th:style="${fmt.width(outcome.share(), 1)}"></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="card rise">
+      <div class="card-head"><h2 class="card-title">Top exceptions</h2></div>
+      <div class="bar-list" th:if="${!detail.topExceptions().isEmpty()}">
+        <div class="bar-row" th:each="error, stat : ${detail.topExceptions()}">
+          <div class="bar-label"><span class="mono" th:text="${error.type()}">Exception</span><span class="muted" th:text="${fmt.count(error.count())}">0</span></div>
+          <div class="track"><span class="fill grow warning" th:style="${fmt.width(error.count(), detail.topExceptions().get(0).count())}"></span></div>
+        </div>
+      </div>
+      <p class="empty" th:if="${detail.topExceptions().isEmpty()}">No exceptions in this range.</p>
+    </div>
+  </section>
+
+  <section class="card rise">
+    <div class="card-head">
+      <h2 class="card-title">Slowest traces</h2>
+      <a th:href="@{${ui.tracesHref(endpoint)}}">All traces for this route →</a>
+    </div>
+    <div class="table-wrap" th:if="${!detail.slowestTraces().isEmpty()}">
+      <table class="table">
+        <thead><tr><th scope="col">Trace</th><th scope="col">Started</th><th scope="col" class="num">Duration</th><th scope="col">Status</th></tr></thead>
+        <tbody>
+        <tr th:each="trace : ${detail.slowestTraces()}">
+          <td class="mono"><a th:href="@{${ui.traceHref(trace.traceId())}}" th:text="${trace.traceId()}">trace</a></td>
+          <td th:text="${fmt.time(trace.start())}">time</td>
+          <td class="num" th:text="${fmt.duration(trace.duration())}">0</td>
+          <td><span class="badge" th:classappend="${trace.error()} ? 'error' : 'ok'" th:text="${trace.error()} ? 'Error' : 'OK'">OK</span></td>
+        </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="empty" th:if="${detail.slowestTraces().isEmpty()}">No traces recorded for this route in this range.</p>
+  </section>
+</div>
+</body>
+</html>

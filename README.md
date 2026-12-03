@@ -1,0 +1,153 @@
+# Codefarm Optic
+
+> **Trace it. Fix it. Ship it.**
+
+Embedded observability for Spring Boot. Add one dependency, open `/optic`, and see throughput, latency, errors,
+logs, traces and business metrics for your application, with no agent, collector or extra infrastructure.
+
+| Page | What you get |
+|---|---|
+| **Overview** | Requests per minute, p50/p95/p99 latency, error rate, latency chart, errors by type, busiest endpoints, business metrics |
+| **Endpoints** | RED metrics per route, sortable; per-endpoint charts, responses by outcome, top exceptions, slowest traces |
+| **Traces** | Recent, slowest and failed traces; span waterfall, span details and the trace's own log lines |
+| **Logs** | Live tail with level, text and trace-id filters; every line links to its trace |
+| **Business** | Your own counters, gauges and timers (config rules, annotations or code) |
+| **Instances / Config** | Running instance, effective configuration, which features are active and why |
+
+## Requirements
+
+- Java 21+
+- Spring Boot 4.2 with Spring MVC (servlet). WebFlux applications start normally; Optic skips HTTP metrics and the UI and says so in one log line.
+- Logback for log capture (Boot's default). With Log4j2 everything except log capture works.
+
+## Quick start (3 steps)
+
+**1. Add the starter.** Until Optic is published, install it locally first with `./gradlew publishToMavenLocal`
+from this repository, and add `mavenLocal()` to your repositories.
+
+Gradle:
+
+```kotlin
+repositories {
+    mavenLocal()
+    mavenCentral()
+}
+
+dependencies {
+    implementation("in.codefarm.optic:optic-spring-boot-starter:0.1.0-SNAPSHOT")
+}
+```
+
+Maven:
+
+```xml
+<dependency>
+  <groupId>in.codefarm.optic</groupId>
+  <artifactId>optic-spring-boot-starter</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+</dependency>
+```
+
+**2. Run your application** as usual. Optic logs one line when it is ready:
+
+```
+Optic ready at http://localhost:8080/optic (http metrics, traces, logs, business; store=memory)
+```
+
+**3. Open <http://localhost:8080/optic>** and send your app some traffic. The pages fill in within seconds.
+
+By default the UI only answers requests from `localhost`. With Spring Security on the classpath it requires the
+`OPTIC` role instead. See [UI access](docs/CONFIGURATION.md#ui-access-opticuiaccess).
+
+## Try the demo
+
+The sample shop app has orders, products, payments (with 5% simulated gateway timeouts) and a built-in load generator:
+
+```bash
+./gradlew :optic-sample-app:bootRun --args='--spring.profiles.active=demo'
+curl 'http://localhost:8080/demo/load?rps=20&errorRate=0.05'   # runs for 10 minutes; /demo/load/stop to stop
+open http://localhost:8080/optic
+```
+
+## Business metrics
+
+Three ways to declare them. All end up as regular Micrometer meters tagged `optic.business=true`, so Prometheus
+or OTLP see them too if you export those.
+
+**Configuration**, no code changes:
+
+```yaml
+optic:
+  business:
+    metrics:
+      - name: orders.placed
+        type: counter
+        pointcut: "execution(* com.shop.order.OrderService.place(..))"
+        when: "#result != null"
+        tags:
+          channel: "#args[0].channel()"
+      - name: payment.duration
+        type: timer
+        pointcut: "execution(* com.shop.payment.PaymentClient.charge(..))"
+        record-failures: true
+```
+
+**Annotations** (Micrometer):
+
+```java
+@Counted(value = "catalog.views", extraTags = {"optic.business", "true"})
+public List<Product> all() { ... }
+```
+
+**Code**, through the `OpticMetrics` bean:
+
+```java
+opticMetrics.counter("signups.completed", "plan", plan).increment();
+opticMetrics.timer("report.render").record(() -> render(report));
+opticMetrics.gauge("cart.open", carts, Carts::openCount);
+```
+
+## Before production
+
+- **Sampling.** Optic sets `management.tracing.sampling.probability=1.0` (every request is traced) unless you set it. Lower it, e.g. to `0.1`.
+- **Access.** Keep `optic.ui.access` at `LOCALHOST` or use `ROLE` with Spring Security. Never `ANY` on a public network.
+- **Memory.** Everything is bounded: typically 15–25 MB, about 65 MB with every cap full. See the [memory budget](docs/CONFIGURATION.md#memory-budget).
+- **Privacy.** Optic never stores request bodies, headers, cookies or query strings. Sensitive span attributes (`password`, `token`, `authorization`, …) are masked.
+- **Data lives in memory** in v1: it is per instance and gone after a restart. Shared stores (Redis, JDBC) and a standalone Optic server are planned for v2.
+
+All settings: [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+
+## How it works
+
+```
+ your app ──► collectors ──► bounded buffer ──► flusher (every 2s) ──► in-memory stores ──► query layer ──► /optic UI
+             HTTP observations, OpenTelemetry spans,        aggregates 10s buckets,       percentiles from
+             Logback events, business meters                 never blocks requests          merged histograms
+```
+
+The request path costs one timestamp and one non-blocking queue offer. If a buffer or store is full, Optic drops
+and counts the data (`optic.buffer.dropped`, `optic.store.*.dropped`) instead of slowing your application down.
+
+## Building from source
+
+```bash
+./gradlew build                        # compile, format check, all tests (incl. security suite)
+./gradlew spotlessApply                # format
+./gradlew :optic-sample-app:bootRun    # sample app on http://localhost:8080
+./gradlew publishToMavenLocal          # install the starter into ~/.m2
+```
+
+| Module | Purpose |
+|---|---|
+| `optic-core` | Domain model, store SPI, in-memory stores, collectors, query services, `OpticMetrics` API |
+| `optic-ui` | Controllers, Thymeleaf templates, vendored assets (HTMX, uPlot, fonts) |
+| `optic-spring-boot` | Auto-configuration and `optic.*` properties |
+| `optic-spring-boot-starter` | The one dependency applications add |
+| `optic-sample-app` | Demo shop with load generator |
+
+Design: [OPTIC_V1_LLD.md](OPTIC_V1_LLD.md) · Deviations and decisions: [docs/DECISIONS.md](docs/DECISIONS.md) ·
+Conventions: [.claude/CLAUDE.md](.claude/CLAUDE.md)
+
+---
+
+Built by [codefarm.in](https://codefarm.in)

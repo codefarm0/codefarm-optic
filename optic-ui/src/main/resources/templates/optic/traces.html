@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org" th:replace="~{optic/layout :: page('Traces', 'traces', ~{::#page})}">
+<body>
+<div id="page" class="page">
+  <header class="page-header">
+    <div>
+      <h1 class="page-title">Traces</h1>
+      <div class="page-sub">
+        <span class="live-dot ping" aria-hidden="true"></span>
+        <span th:text="|Recent, slowest and failed traces · last ${ui.range().label()}|">Recent traces</span>
+      </div>
+    </div>
+    <div th:replace="~{optic/fragments/controls :: controls}"></div>
+  </header>
+
+  <form class="card filters" method="get" th:action="@{${ui.path() + '/traces'}}" aria-label="Trace filters">
+    <input type="hidden" name="range" th:value="${ui.range().label()}">
+    <input type="hidden" name="instance" th:if="${ui.instance() != null}" th:value="${ui.instance()}">
+    <label class="sr-only" for="route">Route</label>
+    <select id="route" name="route" class="select">
+      <option value="" th:selected="${route == ''}">All routes</option>
+      <option th:each="r : ${routes}" th:value="${r}" th:text="${r}" th:selected="${r == route}">route</option>
+    </select>
+    <label class="sr-only" for="minMs">Minimum duration in milliseconds</label>
+    <input id="minMs" name="minMs" class="input" type="number" min="0" step="1" placeholder="Min duration (ms)" th:value="${minMs}">
+    <label class="check"><input type="checkbox" name="errors" value="true" th:checked="${errorsOnly}"> Errors only</label>
+    <button class="button primary" type="submit">Apply filters</button>
+    <button class="button" type="button" aria-pressed="false" data-pause-target="traces-table">Pause</button>
+  </form>
+
+  <section id="traces-table" class="card" th:fragment="table"
+           th:hx-get="@{${ui.href('/fragments/traces', 'route', route, 'minMs', minMs) + (errorsOnly ? '&errors=true' : '')}}"
+           hx-trigger="every 10s" hx-swap="outerHTML">
+    <div class="table-wrap" th:if="${!rows.isEmpty()}">
+      <table class="table">
+        <thead>
+        <tr>
+          <th scope="col">Started</th>
+          <th scope="col">Trace</th>
+          <th scope="col" class="num">Duration</th>
+          <th scope="col" class="load">Relative</th>
+          <th scope="col" class="num">Spans</th>
+          <th scope="col">Status</th>
+        </tr>
+        </thead>
+        <tbody>
+        <tr th:each="row : ${rows}">
+          <td class="mono" th:text="${fmt.timeMillis(row.start())}">time</td>
+          <td>
+            <a class="endpoint" th:href="@{${ui.traceHref(row.traceId())}}" th:text="${row.rootName()}">root</a>
+            <div class="muted mono" th:text="${fmt.shortId(row.traceId())}">id</div>
+          </td>
+          <td class="num" th:classappend="${row.error()} ? 'hot'" th:text="${fmt.duration(row.duration())}">0 ms</td>
+          <td class="load"><div class="track thin"><span class="fill" th:classappend="${row.error()} ? 'warning'"
+                                                          th:style="${fmt.width(row.duration().toNanos(), maxDurationNanos)}"></span></div></td>
+          <td class="num" th:text="${row.spanCount()}">1</td>
+          <td><span class="badge" th:classappend="${row.error()} ? 'error' : 'ok'" th:text="${row.error()} ? 'Error' : 'OK'">OK</span></td>
+        </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="empty" th:if="${rows.isEmpty()}">No traces match these filters in this range.</p>
+  </section>
+</div>
+</body>
+</html>

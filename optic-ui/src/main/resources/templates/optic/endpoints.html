@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org" th:replace="~{optic/layout :: page('Endpoints', 'endpoints', ~{::#page})}">
+<body>
+<div id="page" class="page">
+  <header class="page-header">
+    <div>
+      <h1 class="page-title">Endpoints</h1>
+      <div class="page-sub">
+        <span class="live-dot ping" aria-hidden="true"></span>
+        <span th:text="|RED metrics per route · last ${ui.range().label()}|">RED metrics</span>
+      </div>
+    </div>
+    <div th:replace="~{optic/fragments/controls :: controls}"></div>
+  </header>
+
+  <section id="endpoints-table" class="card" th:fragment="table"
+           th:hx-get="@{${ui.href('/fragments/endpoints', 'sort', sort.parameter())}}" hx-trigger="every 5s" hx-swap="outerHTML">
+    <div class="table-wrap" th:if="${!rows.isEmpty()}">
+      <table class="table">
+        <thead>
+        <tr>
+          <th scope="col">Endpoint</th>
+          <th scope="col" class="num" th:attr="aria-sort=${sort.name() == 'REQUESTS'} ? 'descending' : null">
+            <a th:href="@{${ui.href('/endpoints', 'sort', 'rpm')}}">Req/min</a></th>
+          <th scope="col" class="num">p50</th>
+          <th scope="col" class="num" th:attr="aria-sort=${sort.name() == 'P95'} ? 'descending' : null">
+            <a th:href="@{${ui.href('/endpoints', 'sort', 'p95')}}">p95</a></th>
+          <th scope="col" class="num">p99</th>
+          <th scope="col" class="num" th:attr="aria-sort=${sort.name() == 'ERROR_RATE'} ? 'descending' : null">
+            <a th:href="@{${ui.href('/endpoints', 'sort', 'errors')}}">Error %</a></th>
+          <th scope="col" class="num">4xx</th>
+          <th scope="col">Load</th>
+          <th scope="col"><span class="sr-only">Traces</span></th>
+        </tr>
+        </thead>
+        <tbody>
+        <tr th:each="row : ${rows}">
+          <td class="endpoint">
+            <a th:href="@{${ui.endpointHref(row.endpoint())}}">
+              <span class="method" th:classappend="${row.endpoint().method() == 'GET'} ? 'get'" th:text="${row.endpoint().method()}">GET</span>
+              <span th:text="${row.endpoint().route()}">/</span>
+            </a>
+          </td>
+          <td class="num" th:text="${fmt.rate(row.perMinute())}">0</td>
+          <td class="num" th:text="${fmt.duration(row.p50())}">0</td>
+          <td class="num" th:text="${fmt.duration(row.p95())}">0</td>
+          <td class="num" th:text="${fmt.duration(row.p99())}">0</td>
+          <td class="num" th:classappend="${row.serverErrors() > 0} ? 'hot'" th:text="|${fmt.percent(row.errorRate())}%|">0%</td>
+          <td class="num" th:text="${fmt.count(row.clientErrors())}">0</td>
+          <td class="load"><div class="track thin"><span class="fill" th:style="${fmt.width(row.requests(), maxRequests)}"></span></div></td>
+          <td class="num"><a th:href="@{${ui.tracesHref(row.endpoint())}}">Traces</a></td>
+        </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="empty" th:if="${rows.isEmpty()}">No endpoints with traffic in this range.</p>
+  </section>
+</div>
+</body>
+</html>

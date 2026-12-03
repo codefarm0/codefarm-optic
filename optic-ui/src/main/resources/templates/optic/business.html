@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org" th:replace="~{optic/layout :: page('Business', 'business', ~{::#page})}">
+<body>
+<div id="page" class="page">
+  <header class="page-header">
+    <div>
+      <h1 class="page-title">Business</h1>
+      <div class="page-sub">
+        <span class="live-dot ping" aria-hidden="true"></span>
+        <span th:text="|Meters tagged optic.business=true · last ${ui.range().label()}|">Business metrics</span>
+      </div>
+    </div>
+    <div th:replace="~{optic/fragments/controls :: controls}"></div>
+  </header>
+
+  <section id="business-cards" class="grid-kpi" aria-label="Business metrics" th:fragment="cards"
+           th:hx-get="@{${ui.href('/fragments/business')}}" hx-trigger="every 10s" hx-swap="outerHTML">
+    <th:block th:each="card : ${cards}">
+      <a th:replace="~{optic/fragments/business-card :: card(${card})}"></a>
+    </th:block>
+    <div class="card" th:if="${cards.isEmpty()}">
+      <p class="empty">No business metrics yet. Declare them in <span class="mono">optic.business.metrics</span>, with
+        <span class="mono">@Counted(extraTags = {"optic.business", "true"})</span> or through the
+        <span class="mono">OpticMetrics</span> bean.</p>
+    </div>
+  </section>
+
+  <section class="card rise" th:if="${selected != null}">
+    <div class="card-head">
+      <h2 class="card-title mono" th:text="${selected.name()}">metric</h2>
+      <span class="card-note" th:switch="${selected.type().name()}">
+        <th:block th:case="'COUNTER'">count per step</th:block>
+        <th:block th:case="'GAUGE'">value per step</th:block>
+        <th:block th:case="'TIMER'">p95 per step</th:block>
+      </span>
+    </div>
+    <div class="chart" role="img" th:aria-label="|${selected.name()} over the last ${ui.range().label()}|" data-refresh="10"
+         th:data-series-url="@{${ui.businessSeriesHref(selected.name(), selected.type().name() == 'TIMER' ? 'ms' : '')}}">
+      <div class="chart-empty" hidden>No samples in this range yet</div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

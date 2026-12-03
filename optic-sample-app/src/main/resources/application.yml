@@ -1,0 +1,25 @@
+spring:
+  application:
+    name: optic-sample
+  threads:
+    virtual:
+      enabled: true
+
+server:
+  port: 8080
+
+# Business metrics (LLD §16): one counter rule and one timer rule. See also @Counted on ProductCatalog.all()
+# and the OpticMetrics gauge in SampleBusinessMetrics.
+optic:
+  business:
+    metrics:
+      - name: orders.placed
+        type: counter
+        pointcut: "execution(* in.codefarm.optic.sample.order.OrderService.place(..))"
+        when: "#result != null"
+        tags:
+          channel: "#args[0].channel()"
+      - name: payment.duration
+        type: timer
+        pointcut: "execution(* in.codefarm.optic.sample.payment.PaymentClient.charge(..))"
+        record-failures: true

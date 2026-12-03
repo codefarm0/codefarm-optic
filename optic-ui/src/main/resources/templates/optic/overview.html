@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org" th:replace="~{optic/layout :: page('Overview', 'overview', ~{::#page})}">
+<body>
+<div id="page" class="page">
+  <header class="page-header">
+    <div>
+      <h1 class="page-title">Overview</h1>
+      <div class="page-sub">
+        <span class="live-dot ping" aria-hidden="true"></span>
+        <span th:text="|Live · ${ui.application()} · last ${ui.range().label()}|">Live</span>
+      </div>
+    </div>
+    <div th:replace="~{optic/fragments/controls :: controls}"></div>
+  </header>
+
+  <section id="overview-kpis" class="grid-kpi" aria-label="Key metrics" th:fragment="kpis"
+           th:hx-get="@{${ui.href('/fragments/overview-kpis')}}" hx-trigger="every 5s" hx-swap="outerHTML"
+           th:with="totals=${overview.totals()}, series=${overview.series()}">
+    <div class="kpi rise">
+      <span class="kpi-label">Throughput</span>
+      <div class="kpi-value">
+        <span class="kpi-number" th:text="${fmt.perMinute(totals.perSecond())}">0</span>
+        <span class="kpi-unit">req/min</span>
+      </div>
+      <div class="kpi-foot">
+        <svg class="spark" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true">
+          <path class="draw" th:attr="d=${fmt.sparkline(series.values('throughput'))}" fill="none" stroke="#1F4FE0"
+                stroke-width="2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+        </svg>
+        <span class="kpi-note" th:text="|${fmt.count(totals.requests())} requests in ${ui.range().label()}|">0 requests</span>
+      </div>
+    </div>
+    <div class="kpi rise">
+      <span class="kpi-label">p95 latency</span>
+      <div class="kpi-value">
+        <span class="kpi-number" th:text="${fmt.durationNumber(totals.p95())}">0</span>
+        <span class="kpi-unit" th:text="${fmt.durationUnit(totals.p95())}">ms</span>
+      </div>
+      <div class="kpi-foot">
+        <svg class="spark" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true">
+          <path class="draw" th:attr="d=${fmt.sparkline(series.values('p95'))}" fill="none" stroke="#1F4FE0"
+                stroke-width="2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+        </svg>
+        <span class="kpi-note" th:text="|p50 ${fmt.duration(totals.p50())} · p99 ${fmt.duration(totals.p99())}|">p50 · p99</span>
+      </div>
+    </div>
+    <div class="kpi rise">
+      <span class="kpi-label">Error rate</span>
+      <div class="kpi-value">
+        <span class="kpi-number" th:text="${fmt.percent(totals.errorRate())}">0</span>
+        <span class="kpi-unit">%</span>
+      </div>
+      <div class="kpi-foot">
+        <svg class="spark" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true">
+          <path class="draw" th:attr="d=${fmt.sparkline(series.values('errorRate'))}" fill="none" stroke="#E8590C"
+                stroke-width="2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+        </svg>
+        <span class="kpi-note" th:classappend="${totals.serverErrors() > 0} ? 'bad'"
+              th:text="|${fmt.count(totals.serverErrors())} server · ${fmt.count(totals.clientErrors())} client errors|">0 errors</span>
+      </div>
+    </div>
+    <div class="kpi rise">
+      <span class="kpi-label">Instances</span>
+      <div class="kpi-value">
+        <span class="kpi-number" th:text="${overview.instanceCount()}">1</span>
+        <span class="kpi-unit">active</span>
+      </div>
+      <div class="kpi-foot">
+        <svg class="spark" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true">
+          <path class="draw" d="M0 16 L120 16" fill="none" stroke="#12A06E" stroke-width="2" vector-effect="non-scaling-stroke"></path>
+        </svg>
+        <span class="kpi-note" th:text="|${overview.endpointCount()} endpoints with traffic|">0 endpoints</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="grid-wide">
+    <div class="card rise">
+      <div class="card-head">
+        <h2 class="card-title">Latency percentiles</h2>
+        <div class="legend" aria-hidden="true">
+          <span><span class="swatch p50"></span>p50</span>
+          <span><span class="swatch p95"></span>p95</span>
+          <span><span class="swatch p99"></span>p99</span>
+        </div>
+      </div>
+      <div class="chart" role="img" th:aria-label="|Latency percentiles over the last ${ui.range().label()}|"
+           th:data-series-url="@{${ui.seriesHref('latency')}}" data-refresh="10">
+        <div class="chart-empty" hidden>No traffic in this range yet</div>
+      </div>
+    </div>
+
+    <div id="overview-errors" class="card rise" th:fragment="errors"
+         th:hx-get="@{${ui.href('/fragments/overview-errors')}}" hx-trigger="every 5s" hx-swap="outerHTML">
+      <div class="card-head">
+        <h2 class="card-title">Errors by type</h2>
+        <span class="card-note" th:text="|${fmt.count(overview.exceptionTotal())} in last ${ui.range().label()}|">0</span>
+      </div>
+      <div class="bar-list" th:if="${!overview.topExceptions().isEmpty()}">
+        <div class="bar-row" th:each="error, stat : ${overview.topExceptions()}">
+          <div class="bar-label">
+            <span class="mono" th:text="${error.type()}">Exception</span>
+            <span class="muted" th:text="|${fmt.percent(error.count() * 1.0 / overview.exceptionTotal())}%|">0%</span>
+          </div>
+          <div class="track"><span class="fill grow" th:classappend="${stat.first} ? 'warning'"
+                                   th:style="${fmt.width(error.count(), overview.exceptionTotal())}"></span></div>
+        </div>
+      </div>
+      <p class="empty" th:if="${overview.topExceptions().isEmpty()}">No exceptions. Nice.</p>
+    </div>
+  </section>
+
+  <section id="overview-tables" class="card rise" th:fragment="tables"
+           th:hx-get="@{${ui.href('/fragments/overview-tables')}}" hx-trigger="every 5s" hx-swap="outerHTML">
+    <div class="card-head">
+      <h2 class="card-title">Endpoints</h2>
+      <a th:href="@{${ui.href('/endpoints')}}">All endpoints →</a>
+    </div>
+    <div class="table-wrap" th:if="${overview.hasTraffic()}">
+      <table class="table">
+        <thead>
+        <tr>
+          <th scope="col">Endpoint</th>
+          <th scope="col" class="num">Req/min</th>
+          <th scope="col" class="num">p95</th>
+          <th scope="col" class="num">Errors</th>
+          <th scope="col">Load</th>
+          <th scope="col"><span class="sr-only">Traces</span></th>
+        </tr>
+        </thead>
+        <tbody>
+        <tr th:each="row : ${overview.busiest()}" th:with="hot=${overview.isHot(row)}">
+          <td class="endpoint">
+            <a th:href="@{${ui.endpointHref(row.endpoint())}}">
+              <span class="method" th:classappend="${row.endpoint().method() == 'GET'} ? 'get'" th:text="${row.endpoint().method()}">GET</span>
+              <span th:text="${row.endpoint().route()}">/</span>
+            </a>
+          </td>
+          <td class="num" th:text="${fmt.rate(row.perMinute())}">0</td>
+          <td class="num" th:classappend="${hot} ? 'hot'" th:text="${fmt.duration(row.p95())}">0 ms</td>
+          <td class="num" th:classappend="${row.serverErrors() > 0} ? 'hot'" th:text="|${fmt.percent(row.errorRate())}%|">0%</td>
+          <td class="load"><div class="track thin"><span class="fill grow" th:style="${fmt.width(row.requests(), overview.maxEndpointRequests())}"></span></div></td>
+          <td class="num"><a th:href="@{${ui.tracesHref(row.endpoint())}}">Traces</a></td>
+        </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="empty" th:unless="${overview.hasTraffic()}">No requests yet. Send some traffic to your app and this page fills in within seconds.</p>
+  </section>
+
+  <section class="grid-kpi" aria-label="Business metrics" th:if="${!cards.isEmpty()}">
+    <th:block th:each="card : ${cards}">
+      <a th:replace="~{optic/fragments/business-card :: card(${card})}"></a>
+    </th:block>
+  </section>
+</div>
+</body>
+</html>

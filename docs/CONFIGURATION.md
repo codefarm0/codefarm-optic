@@ -1,0 +1,158 @@
+# Configuration
+
+Everything Optic does can be tuned under `optic.*`. Every property has a sensible default; most applications set
+nothing. Your IDE autocompletes these properties from the generated configuration metadata.
+
+## Properties
+
+<!-- Generated from optic-spring-boot's spring-configuration-metadata.json. Regenerate when properties change. -->
+
+| Property | Default | Description |
+|---|---|---|
+| `optic.buffer.http-capacity` | `20000` | Maximum buffered HTTP measurements between flushes. |
+| `optic.buffer.log-capacity` | `10000` | Maximum buffered log events between flushes. |
+| `optic.buffer.span-capacity` | `10000` | Maximum buffered spans between flushes. |
+| `optic.business.enabled` | `true` | Whether business metrics are collected. |
+| `optic.business.max-tag-values` | `50` | Maximum distinct values per tag per metric; further values become "other". |
+| `optic.business.metrics` |  | Config-driven business metric rules. |
+| `optic.enabled` | `true` | Whether Optic is enabled. |
+| `optic.flush-interval` | `2s` | Time between two flushes of buffered signals to the stores. |
+| `optic.http.enabled` | `true` | Whether HTTP server requests are measured. |
+| `optic.http.exclude-actuator` | `true` | Whether requests to actuator endpoints are excluded. |
+| `optic.logs.buffer-size` | `10000` | Number of most recent log records kept. |
+| `optic.logs.enabled` | `true` | Whether log events are captured. |
+| `optic.logs.mdc-span-id-key` | `spanId` | MDC key holding the span id. |
+| `optic.logs.mdc-trace-id-key` | `traceId` | MDC key holding the trace id. |
+| `optic.logs.min-level` | `INFO` | Lowest level captured. |
+| `optic.metrics.enabled` | `true` | Whether metrics are collected. |
+| `optic.metrics.max-series` | `500` | Maximum number of stored series (endpoint or business metric per instance). |
+| `optic.metrics.resolution` | `10s` | Size of one time bucket; at least 1s. |
+| `optic.metrics.retention` | `1h` | How long buckets are kept; at least the resolution. |
+| `optic.redact.attribute-patterns` | `(?i).*(password|secret|token|authorization|cookie).*` | Regular expression; span attributes whose key matches are replaced with "***". |
+| `optic.store.type` | `MEMORY` | Store implementation. |
+| `optic.traces.enabled` | `true` | Whether finished spans are captured. |
+| `optic.traces.keep-errors` | `200` | Number of most recent error traces kept in addition to recent traces. |
+| `optic.traces.keep-slowest` | `50` | Number of slowest traces kept in addition to recent traces. |
+| `optic.traces.max-spans-per-trace` | `200` | Maximum number of spans kept per trace. |
+| `optic.traces.max-traces` | `1000` | Maximum number of recent traces kept. |
+| `optic.ui.access` | `LOCALHOST` | Who may open the UI. |
+| `optic.ui.enabled` | `true` | Whether the UI is served. |
+| `optic.ui.path` | `/optic` | Base path of the UI; must start with "/". |
+| `optic.ui.role` | `OPTIC` | Role required when access is "role". |
+
+### Business metric rules (`optic.business.metrics[]`)
+
+| Field | Default | Description |
+|---|---|---|
+| `name` | | Metric name, e.g. `orders.placed`. |
+| `type` | `counter` | `counter` or `timer`. Gauges are declared with `OpticMetrics.gauge(...)`. |
+| `pointcut` | | AspectJ pointcut selecting the measured methods. Invalid expressions fail startup naming the rule. |
+| `when` | | Optional SpEL condition evaluated after the method returns. Can use `#args`, `#result`, `#method` and parameter names. |
+| `tags` | `{}` | Tag name to SpEL expression. Values beyond `optic.business.max-tag-values` collapse to `other`; failing expressions become `unknown`. |
+| `record-failures` | `false` | Also record calls that throw, with tag `outcome=error` (`outcome=success` otherwise). |
+
+## Examples
+
+### Typical production setup
+
+```yaml
+optic:
+  ui:
+    access: ROLE        # requires spring-boot-starter-security
+    role: OPS           # users need ROLE_OPS
+  logs:
+    min-level: WARN
+management:
+  tracing:
+    sampling:
+      probability: 0.1  # Optic defaults to 1.0, which is right for development only
+```
+
+### Business metrics three ways
+
+```yaml
+optic:
+  business:
+    metrics:
+      - name: orders.placed
+        type: counter
+        pointcut: "execution(* com.shop.order.OrderService.place(..))"
+        when: "#result != null"
+        tags:
+          channel: "#args[0].channel()"
+      - name: payment.duration
+        type: timer
+        pointcut: "execution(* com.shop.payment.PaymentClient.charge(..))"
+        record-failures: true
+```
+
+```java
+@Counted(value = "catalog.views", extraTags = {"optic.business", "true"})
+public List<Product> all() { ... }
+```
+
+```java
+opticMetrics.counter("signups.completed", "plan", plan).increment();
+opticMetrics.gauge("cart.open", carts, Carts::openCount);
+```
+
+### Turning features off
+
+```yaml
+optic:
+  traces:
+    enabled: false      # keep metrics and logs, skip span capture
+  ui:
+    access: DISABLED    # collect data but serve no UI (e.g. until v2's standalone server)
+```
+
+## Defaults Optic adds
+
+Optic adds a lowest-precedence property source, so any value you set wins:
+
+| Property | Optic default | Why |
+|---|---|---|
+| `management.tracing.sampling.probability` | `1.0` | Boot samples 10% of requests by default; a development dashboard should show every request. **Lower it in production.** |
+| `management.observations.annotations.enabled` | `true` | Enables `@Counted`, `@Timed` and `@Observed`, used for annotation-driven business metrics. |
+
+| `management.otlp.{metrics,tracing,logging}.export.enabled` | `false`, **only when no OTLP endpoint is configured** | `spring-boot-starter-opentelemetry` would otherwise push to `localhost:4318` and log a warning every minute when no collector runs. Optic captures everything in-process. Configure any OTLP endpoint (`management.otlp.*`, `management.opentelemetry.*`, or `OTEL_EXPORTER_OTLP_*ENDPOINT`) and Boot's normal export applies. |
+
+## UI access (`optic.ui.access`)
+
+| Value | Without Spring Security | With Spring Security |
+|---|---|---|
+| `LOCALHOST` (default) | Only loopback clients (`127.0.0.1`, `::1`); others get 403. Behind a reverse proxy, set `server.forward-headers-strategy` so the real client address is used. | Same as `ROLE`. |
+| `ROLE` | Startup fails: Spring Security is required. | Optic adds a `SecurityFilterChain` for `optic.ui.path/**` (order `HIGHEST_PRECEDENCE + 10`, HTTP Basic) requiring `optic.ui.role`. Boot's default chain for the rest of the app is kept. A chain of your own with higher precedence for the same path wins. |
+| `ANY` | No restriction, with a startup WARN. | Optic adds nothing; your security rules decide. |
+| `DISABLED` | No UI. Data is still collected. | No UI. |
+
+Optic never records request bodies, headers, cookies or query strings. Span attributes whose key matches
+`optic.redact.attribute-patterns` are replaced with `***`, and query strings are removed from URL attributes.
+
+## Memory budget
+
+All stores are bounded. Typical applications (up to ~50 endpoints) use about **15–25 MB**; with every default cap
+full the worst case is about **65 MB**.
+
+| Store | Formula | Defaults |
+|---|---|---|
+| Metrics | `series × (retention / resolution) × ~250 B` | 500 series × 360 slots × 250 B ≈ **45 MB** when the series cap is full; a 30-endpoint app ≈ **3 MB** |
+| Traces | `(max-traces + keep-errors + keep-slowest) × spans per trace × ~600 B` | ~1,000 traces × ~20 spans × 600 B ≈ **12 MB** |
+| Logs | `buffer-size × ~600 B` | 10,000 × 600 B ≈ **6 MB** |
+| Buffers | `capacity × ~150 B` while waiting for the next flush (normally almost empty) | < 1 MB in steady state |
+
+When a cap is reached Optic drops new data and counts it instead of growing: watch `optic.buffer.dropped`,
+`optic.store.series.dropped` and `optic.store.spans.dropped` (all tagged `optic.internal=true`).
+
+## Optic's own metrics
+
+| Meter | Meaning |
+|---|---|
+| `optic.buffer.dropped{signal}` | Signals dropped because a buffer was full. |
+| `optic.buffer.size{signal}` | Signals waiting for the next flush. |
+| `optic.flush.duration` | Time taken by one flush. |
+| `optic.store.write.failures{store}` | Failed store writes (data dropped, application unaffected). |
+| `optic.store.series` / `optic.store.series.dropped` | Metric series stored / rejected by `optic.metrics.max-series`. |
+| `optic.store.traces` / `optic.store.spans.dropped` | Traces kept / spans dropped by `optic.traces.max-spans-per-trace`. |
+| `optic.store.logs` | Log records kept. |
+| `optic.business.eval.failures{metric}` | SpEL evaluation failures in config-driven business metrics. |

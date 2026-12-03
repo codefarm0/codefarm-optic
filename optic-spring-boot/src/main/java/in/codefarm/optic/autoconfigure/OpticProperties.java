@@ -1,0 +1,270 @@
+package in.codefarm.optic.autoconfigure;
+
+import in.codefarm.optic.model.BusinessMetricType;
+import in.codefarm.optic.model.LogLevel;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import org.jspecify.annotations.Nullable;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+
+/**
+ * Configuration properties for Codefarm Optic.
+ *
+ * @param enabled Whether Optic is enabled.
+ * @param flushInterval Time between two flushes of buffered signals to the stores.
+ * @param metrics Metrics storage settings.
+ * @param http HTTP request collection settings.
+ * @param traces Trace collection settings.
+ * @param logs Log capture settings.
+ * @param business Business metric settings.
+ * @param buffer Signal buffer settings.
+ * @param store Store settings.
+ * @param ui Built-in UI settings.
+ * @param redact Redaction settings.
+ */
+@ConfigurationProperties("optic")
+public record OpticProperties(
+        @DefaultValue("true") boolean enabled,
+        @DefaultValue("2s") Duration flushInterval,
+        @DefaultValue Metrics metrics,
+        @DefaultValue Http http,
+        @DefaultValue Traces traces,
+        @DefaultValue Logs logs,
+        @DefaultValue Business business,
+        @DefaultValue Buffer buffer,
+        @DefaultValue Store store,
+        @DefaultValue Ui ui,
+        @DefaultValue Redact redact) {
+
+    // DECISION: validated in compact constructors instead of @Validated so Optic does not force a Bean Validation
+    // provider onto host applications. Invalid values fail startup with a binding error naming the property.
+    public OpticProperties {
+        requirePositive(flushInterval, "optic.flush-interval");
+    }
+
+    /**
+     * Metrics storage settings.
+     *
+     * @param enabled Whether metrics are collected.
+     * @param resolution Size of one time bucket; at least 1s.
+     * @param retention How long buckets are kept; at least the resolution.
+     * @param maxSeries Maximum number of stored series (endpoint or business metric per instance).
+     */
+    public record Metrics(
+            @DefaultValue("true") boolean enabled,
+            @DefaultValue("10s") Duration resolution,
+            @DefaultValue("1h") Duration retention,
+            @DefaultValue("500") int maxSeries) {
+
+        public Metrics {
+            if (resolution.toSeconds() < 1) {
+                throw new IllegalArgumentException("optic.metrics.resolution must be at least 1s");
+            }
+            if (retention.compareTo(resolution) < 0) {
+                throw new IllegalArgumentException("optic.metrics.retention must not be shorter than the resolution");
+            }
+            requirePositive(maxSeries, "optic.metrics.max-series");
+        }
+    }
+
+    /**
+     * HTTP request collection settings.
+     *
+     * @param enabled Whether HTTP server requests are measured.
+     * @param excludeActuator Whether requests to actuator endpoints are excluded.
+     */
+    public record Http(
+            @DefaultValue("true") boolean enabled,
+            @DefaultValue("true") boolean excludeActuator) {}
+
+    /**
+     * Trace collection settings.
+     *
+     * @param enabled Whether finished spans are captured.
+     * @param maxTraces Maximum number of recent traces kept.
+     * @param maxSpansPerTrace Maximum number of spans kept per trace.
+     * @param keepErrors Number of most recent error traces kept in addition to recent traces.
+     * @param keepSlowest Number of slowest traces kept in addition to recent traces.
+     */
+    public record Traces(
+            @DefaultValue("true") boolean enabled,
+            @DefaultValue("1000") int maxTraces,
+            @DefaultValue("200") int maxSpansPerTrace,
+            @DefaultValue("200") int keepErrors,
+            @DefaultValue("50") int keepSlowest) {
+
+        public Traces {
+            requirePositive(maxTraces, "optic.traces.max-traces");
+            requirePositive(maxSpansPerTrace, "optic.traces.max-spans-per-trace");
+            requireNotNegative(keepErrors, "optic.traces.keep-errors");
+            requireNotNegative(keepSlowest, "optic.traces.keep-slowest");
+        }
+    }
+
+    /**
+     * Log capture settings.
+     *
+     * @param enabled Whether log events are captured.
+     * @param minLevel Lowest level captured.
+     * @param bufferSize Number of most recent log records kept.
+     * @param mdcTraceIdKey MDC key holding the trace id.
+     * @param mdcSpanIdKey MDC key holding the span id.
+     */
+    public record Logs(
+            @DefaultValue("true") boolean enabled,
+            @DefaultValue("INFO") LogLevel minLevel,
+            @DefaultValue("10000") int bufferSize,
+            @DefaultValue("traceId") String mdcTraceIdKey,
+            @DefaultValue("spanId") String mdcSpanIdKey) {
+
+        public Logs {
+            requirePositive(bufferSize, "optic.logs.buffer-size");
+        }
+    }
+
+    /**
+     * Business metric settings.
+     *
+     * @param enabled Whether business metrics are collected.
+     * @param maxTagValues Maximum distinct values per tag per metric; further values become "other".
+     * @param metrics Config-driven business metric rules.
+     */
+    public record Business(
+            @DefaultValue("true") boolean enabled,
+            @DefaultValue("50") int maxTagValues,
+            @DefaultValue List<BusinessRule> metrics) {
+
+        public Business {
+            requirePositive(maxTagValues, "optic.business.max-tag-values");
+            metrics = List.copyOf(metrics);
+        }
+    }
+
+    /**
+     * A config-driven business metric.
+     *
+     * @param name Metric name, for example "orders.placed".
+     * @param type Metric type: counter or timer.
+     * @param pointcut AspectJ pointcut expression selecting the measured methods.
+     * @param when SpEL condition evaluated after the method returns; the metric is recorded only when it is true.
+     * @param tags Tag name to SpEL expression; expressions can use #args, #result and #method.
+     * @param recordFailures Whether thrown exceptions are also recorded, with tag outcome=error.
+     */
+    public record BusinessRule(
+            String name,
+            @DefaultValue("COUNTER") BusinessMetricType type,
+            String pointcut,
+            @Nullable String when,
+            @DefaultValue Map<String, String> tags,
+            @DefaultValue("false") boolean recordFailures) {
+
+        public BusinessRule {
+            if (name == null || name.isBlank()) {
+                throw new IllegalArgumentException("optic.business.metrics[].name must not be blank");
+            }
+            if (pointcut == null || pointcut.isBlank()) {
+                throw new IllegalArgumentException("optic.business.metrics[" + name + "].pointcut must not be blank");
+            }
+            if (type == BusinessMetricType.GAUGE) {
+                throw new IllegalArgumentException("optic.business.metrics[" + name
+                        + "].type must be counter or timer; use OpticMetrics for gauges");
+            }
+            tags = Map.copyOf(tags);
+        }
+    }
+
+    /**
+     * Signal buffer settings.
+     *
+     * @param httpCapacity Maximum buffered HTTP measurements between flushes.
+     * @param spanCapacity Maximum buffered spans between flushes.
+     * @param logCapacity Maximum buffered log events between flushes.
+     */
+    public record Buffer(
+            @DefaultValue("20000") int httpCapacity,
+            @DefaultValue("10000") int spanCapacity,
+            @DefaultValue("10000") int logCapacity) {
+
+        public Buffer {
+            requirePositive(httpCapacity, "optic.buffer.http-capacity");
+            requirePositive(spanCapacity, "optic.buffer.span-capacity");
+            requirePositive(logCapacity, "optic.buffer.log-capacity");
+        }
+    }
+
+    /**
+     * Store settings.
+     *
+     * @param type Store implementation.
+     */
+    public record Store(@DefaultValue("MEMORY") StoreType type) {}
+
+    /** Store implementations. */
+    public enum StoreType {
+        /** Bounded in-memory store inside the application. */
+        MEMORY
+    }
+
+    /**
+     * Built-in UI settings.
+     *
+     * @param enabled Whether the UI is served.
+     * @param path Base path of the UI; must start with "/".
+     * @param access Who may open the UI.
+     * @param role Role required when access is "role".
+     */
+    public record Ui(
+            @DefaultValue("true") boolean enabled,
+            @DefaultValue("/optic") String path,
+            @DefaultValue("LOCALHOST") UiAccess access,
+            @DefaultValue("OPTIC") String role) {
+
+        public Ui {
+            if (!path.startsWith("/") || path.length() < 2 || path.endsWith("/")) {
+                throw new IllegalArgumentException(
+                        "optic.ui.path must start with '/', not end with '/' and not be '/' but was '" + path + "'");
+            }
+        }
+    }
+
+    /** Who may open the UI (LLD §11). */
+    public enum UiAccess {
+        /** Only loopback clients; behaves like {@link #ROLE} when Spring Security is present. */
+        LOCALHOST,
+        /** Requires Spring Security and the configured role. */
+        ROLE,
+        /** Anyone who can reach the application. */
+        ANY,
+        /** UI not registered. */
+        DISABLED
+    }
+
+    /**
+     * Redaction settings.
+     *
+     * @param attributePatterns Regular expression; span attributes whose key matches are replaced with "***".
+     */
+    public record Redact(
+            @DefaultValue("(?i).*(password|secret|token|authorization|cookie).*")
+            String attributePatterns) {}
+
+    private static void requirePositive(Duration value, String name) {
+        if (value.isZero() || value.isNegative()) {
+            throw new IllegalArgumentException(name + " must be positive");
+        }
+    }
+
+    private static void requirePositive(int value, String name) {
+        if (value < 1) {
+            throw new IllegalArgumentException(name + " must be positive");
+        }
+    }
+
+    private static void requireNotNegative(int value, String name) {
+        if (value < 0) {
+            throw new IllegalArgumentException(name + " must not be negative");
+        }
+    }
+}

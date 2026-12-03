@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org" th:replace="~{optic/layout :: page('Trace not found', 'traces', ~{::#page})}">
+<body>
+<div id="page" class="page">
+  <header class="page-header">
+    <div>
+      <nav class="breadcrumb" aria-label="Breadcrumb">
+        <a th:href="@{${ui.href('')}}">Overview</a><span aria-hidden="true">/</span>
+        <a th:href="@{${ui.href('/traces')}}">Traces</a>
+      </nav>
+      <h1 class="page-title">Trace not found</h1>
+    </div>
+  </header>
+  <section class="card" th:fragment="missing" id="span-panel">
+    <p class="empty">This trace is no longer in memory. Optic keeps the most recent traces plus the slowest and failed ones;
+      older traces are evicted. <a th:href="@{${ui.href('/traces')}}">Back to traces</a></p>
+  </section>
+</div>
+</body>
+</html>
