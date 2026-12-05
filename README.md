@@ -150,4 +150,4 @@ Conventions: [.claude/CLAUDE.md](.claude/CLAUDE.md)
 
 ---
 
-Built by [codefarm.in](https://codefarm.in)
+Licensed under the [Apache License 2.0](LICENSE). Built by [codefarm.in](https://codefarm.in)

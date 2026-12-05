@@ -2,6 +2,15 @@
 
 Deviations from `OPTIC_V1_LLD.md` and choices the spec left open. Newest first.
 
+## D-015 · Maven Central publishing with com.vanniktech.maven.publish
+
+Gradle has no official Central Portal plugin, so library modules use `com.vanniktech.maven.publish`
+(0.37.0) in `optic.java-library`. It adds the Javadoc jar (the earlier no-Javadoc-jar decision is reversed:
+Central requires one), POM metadata (Apache-2.0, SCM, developer) and signing. Signing is applied only when a
+key is configured, so `publishToMavenLocal` keeps working without GPG. Releases are uploaded by
+`.github/workflows/release.yml` on a `v*` tag and stay in the portal until published by hand, because a
+release on Central can never be changed or deleted.
+
 ## D-014 · `optic-spring-boot` compiles non-incrementally (M11)
 
 With Gradle's incremental compilation, an unchanged `OpticProperties` reaches `spring-boot-configuration-processor`

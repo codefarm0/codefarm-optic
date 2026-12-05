@@ -15,3 +15,7 @@ out/
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# GPG keys exported locally
+*.asc
+*.gpg
