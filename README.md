@@ -2,6 +2,10 @@
 
 > **Trace it. Fix it. Ship it.**
 
+[![Maven Central](https://img.shields.io/maven-central/v/in.codefarm.optic/optic-spring-boot-starter)](https://central.sonatype.com/artifact/in.codefarm.optic/optic-spring-boot-starter)
+[![CI](https://github.com/codefarm0/codefarm-optic/actions/workflows/ci.yml/badge.svg)](https://github.com/codefarm0/codefarm-optic/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
+
 Embedded observability for Spring Boot. Add one dependency, open `/optic`, and see throughput, latency, errors,
 logs, traces and business metrics for your application, with no agent, collector or extra infrastructure.
 
@@ -22,19 +26,13 @@ logs, traces and business metrics for your application, with no agent, collector
 
 ## Quick start (3 steps)
 
-**1. Add the starter.** Until Optic is published, install it locally first with `./gradlew publishToMavenLocal`
-from this repository, and add `mavenLocal()` to your repositories.
+**1. Add the starter** from Maven Central.
 
 Gradle:
 
 ```kotlin
-repositories {
-    mavenLocal()
-    mavenCentral()
-}
-
 dependencies {
-    implementation("in.codefarm.optic:optic-spring-boot-starter:0.1.0-SNAPSHOT")
+    implementation("in.codefarm.optic:optic-spring-boot-starter:0.1.0")
 }
 ```
 
@@ -44,7 +42,7 @@ Maven:
 <dependency>
   <groupId>in.codefarm.optic</groupId>
   <artifactId>optic-spring-boot-starter</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>0.1.0</version>
 </dependency>
 ```
 
@@ -134,7 +132,7 @@ and counts the data (`optic.buffer.dropped`, `optic.store.*.dropped`) instead of
 ./gradlew build                        # compile, format check, all tests (incl. security suite)
 ./gradlew spotlessApply                # format
 ./gradlew :optic-sample-app:bootRun    # sample app on http://localhost:8080
-./gradlew publishToMavenLocal          # install the starter into ~/.m2
+./gradlew publishToMavenLocal          # install the current snapshot into ~/.m2 to try unreleased changes
 ```
 
 | Module | Purpose |
@@ -144,6 +142,12 @@ and counts the data (`optic.buffer.dropped`, `optic.store.*.dropped`) instead of
 | `optic-spring-boot` | Auto-configuration and `optic.*` properties |
 | `optic-spring-boot-starter` | The one dependency applications add |
 | `optic-sample-app` | Demo shop with load generator |
+
+### Releasing
+
+Push a version tag (`git tag v0.2.0 && git push origin v0.2.0`). The Release workflow builds, signs and uploads to
+Maven Central; then press **Publish** at <https://central.sonatype.com/publishing/deployments>. Releases are
+permanent, so check the deployment first. Record the release in [CHANGELOG.md](CHANGELOG.md).
 
 Design: [OPTIC_V1_LLD.md](OPTIC_V1_LLD.md) · Deviations and decisions: [docs/DECISIONS.md](docs/DECISIONS.md) ·
 Conventions: [.claude/CLAUDE.md](.claude/CLAUDE.md)
