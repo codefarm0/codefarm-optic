@@ -3,6 +3,10 @@
 > **Trace it. Fix it. Ship it.**
 > An embedded observability starter for Spring Boot: add one dependency, open `/optic`, see throughput, latency, errors, logs, traces and business metrics for your app.
 
+> **Status:** v1 is implemented and released as `0.1.0` on Maven Central. Where the build differs from the original
+> plan, this document now describes what was built and points to the decision in `docs/DECISIONS.md` (D-nnn).
+> For a shorter as-built tour, see `docs/ARCHITECTURE.md`.
+
 This document is the implementation spec for v1. It is written to be handed to Claude Code (or any engineer) as the single source of truth. Where something is not specified here, choose the simplest option that keeps the v2 extension points (shared stores, standalone server) intact, and leave a `// DECISION:` comment explaining the choice.
 
 ---
@@ -11,7 +15,7 @@ This document is the implementation spec for v1. It is written to be handed to C
 
 1. Build in the milestone order in §15. Each milestone must compile, pass its tests and leave the sample app runnable before moving on.
 2. Keep it small. No Lombok, no reflection tricks, no custom annotation processors, no extra frameworks beyond those listed in §2.
-3. Verify every Spring Boot 4.1 artifact name, auto-configuration class name and package against the Boot 4.1 reference docs before using it. Boot 4 modularised its auto-configuration, and several packages moved from Boot 3. If a name in this doc is wrong, use the correct one and note it in `docs/DECISIONS.md`.
+3. Verify every Spring Boot 4.2 artifact name, auto-configuration class name and package against the Boot 4.2 reference docs before using it. Boot 4 modularised its auto-configuration, and several packages moved from Boot 3. If a name in this doc is wrong, use the correct one and note it in `docs/DECISIONS.md`.
 4. Never add blocking I/O, locks held across I/O, or unbounded collections on the request path.
 5. Every public type in `optic-core` SPI packages gets Javadoc. Everything else: code should read without comments.
 6. When this spec and reality conflict (an API doesn't exist, a hook behaves differently), stop, write the conflict in `docs/DECISIONS.md`, pick the closest equivalent, and continue.
@@ -49,17 +53,17 @@ This document is the implementation spec for v1. It is written to be handed to C
 
 | Item | Choice |
 |---|---|
-| Java | 21 (compile target 17 is acceptable only if a dependency forces it; prefer 21) |
+| Java | 21 (`--release 21`; any newer JDK can build it, D-003) |
 | Spring Boot | 4.2.x (latest patch) — 4.2.0 GA, see `docs/DECISIONS.md` D-001. |
 | Build | Gradle multi-project, **Kotlin DSL** (`*.gradle.kts`), Gradle Wrapper committed, version catalog in `gradle/libs.versions.toml`, shared conventions in an included `build-logic/` build |
 | Group id | `in.codefarm.optic` |
 | Base package | `in.codefarm.optic` |
 | Null-safety | JSpecify `@NullMarked` on every package (`package-info.java`), `@Nullable` where needed |
 | UI | Thymeleaf (server-side), HTMX 2.x (vendored, no CDN), uPlot 1.6.x (vendored) |
-| Tests | JUnit 5, AssertJ, Spring Boot test, `ApplicationContextRunner`, MockMvc |
-| Formatting | Spotless with Palantir Java Format (or google-java-format; pick one, enforce in build) |
+| Tests | JUnit Jupiter 6, AssertJ, Spring Boot test, `ApplicationContextRunner`, MockMvc |
+| Formatting | Spotless with Palantir Java Format, enforced by `./gradlew build` (D-004) |
 
-Boot 4 starters used (verify names):
+Boot 4.2 starters used (verified in the 4.2.0 BOM, D-001):
 
 - `spring-boot-starter-webmvc` (host app provides; optional in Optic)
 - `spring-boot-starter-actuator`
@@ -73,20 +77,24 @@ Boot 4 starters used (verify names):
 ## 3. Module layout
 
 ```
-optic/
+codefarm-optic/
 ├── settings.gradle.kts             (includeBuild("build-logic"), include all modules)
-├── build.gradle.kts                (root: no code, only shared tasks if needed)
+├── build.gradle.kts                (root: applies optic.root-conventions)
 ├── gradle/libs.versions.toml       (version catalog)
 ├── gradlew, gradlew.bat, gradle/wrapper/
-├── build-logic/                    convention plugins: optic.java-library, optic.spotless
+├── build-logic/                    convention plugins: optic.java-conventions, optic.java-library, optic.root-conventions
 ├── optic-core/                      domain, SPI, in-memory stores, collectors, query services
 ├── optic-spring-boot/               auto-configuration module (Boot naming: `acme-spring-boot`): @AutoConfiguration classes, properties, conditions
 ├── optic-ui/                        controllers, Thymeleaf templates, static assets
 ├── optic-spring-boot-starter/       no code: `java-library` with `api` deps on core + autoconfigure + ui + required Boot starters
 ├── optic-sample-app/                demo app with orders/payments endpoints and load generator
+├── .github/workflows/              ci.yml (./gradlew build), release.yml (v* tag → Maven Central)
+├── LICENSE, CHANGELOG.md, README.md
 └── docs/
+    ├── ARCHITECTURE.md              as-built architecture tour
     ├── DECISIONS.md
-    └── CONFIGURATION.md             generated from properties metadata + hand-written examples
+    ├── CONFIGURATION.md             generated from properties metadata + hand-written examples
+    └── ui/Codefarm Optic UX.html    visual design source
 ```
 
 ### 3.1 Dependency rules (enforce with ArchUnit test in `optic-spring-boot`)
@@ -102,10 +110,10 @@ optic/
 - **BOM, not the Boot plugin, for libraries.** Library modules apply `java-library` and import `platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)` (or the `spring-boot-dependencies` BOM from the catalog). Only `optic-sample-app` applies `org.springframework.boot`, so library jars stay plain jars (no boot jar).
 - **"Optional" dependencies** (Logback, Spring AOP, `optic-ui` in autoconfigure, Spring Security, Thymeleaf where only detected): declare as `compileOnly` and repeat as `testImplementation` so tests can exercise both presence and absence. Do not leak them via `api`.
 - `api` vs `implementation`: types that appear in a module's public signatures go in `api`; everything else `implementation`.
-- Toolchain: `java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }` in the convention plugin; `-parameters` compiler flag on (needed for SpEL `#args`/param names).
+- Java level: `options.release = 21` in the convention plugin rather than a strict toolchain (D-003); `-parameters` compiler flag on (needed for SpEL `#args`/param names).
 - Configuration metadata: `annotationProcessor("org.springframework.boot:spring-boot-configuration-processor")` in `optic-spring-boot`.
 - Spotless via the `com.diffplug.spotless` Gradle plugin in the convention plugin; `check` depends on `spotlessCheck`.
-- Publishing: `maven-publish` in the library convention plugin (generates the POM with optional deps omitted). No publishing to a remote repo in v1.
+- Publishing: `com.vanniktech.maven.publish` in the library convention plugin publishes signed jars, sources and Javadoc jars to Maven Central; optional deps are omitted from the POM (D-015).
 - `./gradlew build` is the single CI entry point.
 
 ### 3.3 Starter
@@ -124,14 +132,15 @@ in.codefarm.optic
 ├── store/spi/             MetricStore, TraceStore, LogStore, InstanceRegistry, queries
 ├── store/memory/          in-memory implementations
 ├── collect/
-│   ├── http/              OpticHttpObservationHandler, OpticObservationFilter
+│   ├── http/              HttpRecorder (the MVC handler + predicate live in optic-spring-boot, D-006)
 │   ├── trace/             OpticSpanExporter, SpanMapper
 │   ├── log/               OpticLogbackAppender, LogEventMapper
 │   ├── business/          BusinessMetricRegistrar, ConfigDrivenMetricInterceptor, BusinessMeterSampler
 │   └── buffer/            SignalBuffer, SignalFlusher, Signal (sealed)
 ├── histogram/             LatencyHistogram, HistogramBuckets, Percentiles
 ├── instance/              InstanceIdentity, InstanceHeartbeat
-├── query/                 OverviewQuery, EndpointQuery, TraceQuery, LogQuery, BusinessQuery + view records
+├── query/                 OverviewQuery, EndpointQuery, TraceQuery, LogQuery, BusinessMetricQuery (D-011),
+│                          InstanceQuery, ConfigReport + view records, TimeRange, InstanceScope (D-009)
 └── api/                   OpticMetrics (programmatic business metric API for users)
 ```
 
@@ -147,10 +156,15 @@ in.codefarm.optic.autoconfigure
 ├── OpticBusinessAutoConfiguration      config rules, sampler, OpticMetrics bean
 ├── OpticUiAutoConfiguration            controllers, resource handler, security filter chain
 ├── OpticEnvironmentPostProcessor       sensible defaults (§12.3)
-└── condition/                          small custom conditions if needed
+├── OpticFlusherLifecycle               SmartLifecycle: starts the flusher, final flush on shutdown
+├── OpticSelfMetrics                    optic.* self-metrics (MeterBinder)
+├── OpticStatusReporter                 startup banner, skipped-feature lines, Config page report
+├── http/                               OpticHttpObservationHandler, OpticObservationPredicate (D-006)
+├── logging/                            OpticLogbackInstaller (attach / re-attach the appender)
+└── ui/                                 OpticUiWebMvcConfigurer, OpticLocalhostAccessFilter, access conditions
 ```
 
-Register all auto-configurations in `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`. Register the environment post-processor in `META-INF/spring.factories` under the Boot 4 key (verify).
+Register all auto-configurations in `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`. Register the environment post-processor in `META-INF/spring.factories` under the Boot 4 key `org.springframework.boot.EnvironmentPostProcessor`.
 
 ### 4.3 optic-ui
 
@@ -158,13 +172,14 @@ Register all auto-configurations in `META-INF/spring/org.springframework.boot.au
 in.codefarm.optic.ui
 ├── web/          OverviewController, EndpointsController, TracesController, LogsController,
 │                 BusinessController, InstancesController, ConfigController, SeriesApiController
-├── view/         small helpers: Formatters (durations, rates), TimeRange
+├── view/         UiSettings, UiContext (links, asset URLs), Formatters (durations, rates)
 └── resources/
     ├── templates/optic/        layout.html, overview.html, endpoints.html, endpoint.html,
-    │                           traces.html, trace.html, logs.html, business.html,
-    │                           instances.html, config.html, fragments/*.html
+    │                           traces.html, trace.html, trace-missing.html, logs.html,
+    │                           business.html, instances.html, config.html,
+    │                           fragments/controls.html, fragments/business-card.html
     └── optic-static/           css/optic.css, js/htmx.min.js, js/uplot.min.js,
-                                css/uplot.min.css, js/optic.js
+                                css/uplot.min.css, js/optic.js, fonts/, licenses/
 ```
 
 Templates live under `templates/optic/` so they never clash with the host app's templates. Static assets are served by a dedicated resource handler at `{ui.path}/assets/**` mapped to `classpath:/optic-static/` (not through the host's `/static`).
@@ -345,24 +360,24 @@ record LogSignal(LogRecord record) implements Signal {}
 - `SignalBuffer`: three bounded `ArrayBlockingQueue`s (http, span, log), capacities from properties (default 20,000 / 10,000 / 10,000). `offer()` only; on full, drop and increment a `LongAdder` dropped counter per signal type. Never blocks.
 - **HTTP aggregation happens before the store:** `SignalFlusher` drains `HttpSignal`s into an `HttpAggregator` keyed by `(EndpointKey, bucketStart)` with a `LatencyHistogram.Recorder`, then emits `HttpBucket`s for buckets that are complete or at flush time. (Partial buckets are written and merged by the store on the next flush; stores must merge same-start buckets.)
 - `SignalFlusher`: one daemon platform thread from a `ScheduledExecutorService`, period `optic.flush-interval` (default 2s). Each run: drain up to N per queue, aggregate, write batches to stores, sample business meters (§8.5), heartbeat the instance. Exceptions are caught per store, logged at WARN (rate-limited), and counted.
-- On `ContextClosedEvent`: run a final flush, then shut down.
-- Self-metrics (registered into the host `MeterRegistry`, tag `optic.internal=true`): `optic.buffer.dropped{signal}`, `optic.flush.duration`, `optic.store.write.failures{store}`.
+- On shutdown (`OpticFlusherLifecycle.stop()`, a `SmartLifecycle`): run a final flush, then shut down.
+- Self-metrics (registered into the host `MeterRegistry`, tag `optic.internal=true`): `optic.buffer.dropped{signal}`, `optic.buffer.size{signal}`, `optic.flush.duration`, `optic.store.write.failures{store}`, `optic.store.series`, `optic.store.series.dropped`, `optic.store.traces`, `optic.store.spans.dropped`, `optic.store.logs`, `optic.business.eval.failures{metric}`.
 
 ### 8.2 HTTP — `OpticHttpObservationHandler`
 
-- Implements `ObservationHandler<ServerRequestObservationContext>` (Spring Framework `org.springframework.http.server.observation`). Registered as a bean; Boot adds `ObservationHandler` beans to the registry automatically (verify in Boot 4.1).
+- Implements `ObservationHandler<ServerRequestObservationContext>` (Spring Framework `org.springframework.http.server.observation`). Registered as a bean; Boot adds `ObservationHandler` beans to the registry automatically (verified in Boot 4.2).
 - `onStart`: put `System.nanoTime()` into the context under a private key.
 - `onStop`:
   - `route` = `context.getPathPattern()`; if null → `"UNMAPPED"` (never use raw URI: cardinality).
   - `method` from the carrier request, `status` from the response (default 200 if missing; 500 if `context.getError() != null` and status < 400).
-  - `exceptionType` = `context.getError()` simple class name, else null.
+  - `exceptionType` = `context.getError()` simple class name; if that is null, the exception the `DispatcherServlet` resolved through an `@ExceptionHandler` (request attribute `DispatcherServlet.EXCEPTION_ATTRIBUTE`, D-008); else null.
   - Offer `HttpSignal`.
 - `supportsContext`: `context instanceof ServerRequestObservationContext`.
 - **Exclude Optic's own traffic and actuator:** `OpticObservationPredicate implements ObservationPredicate` returns `false` for server request contexts whose request URI starts with `optic.ui.path` (and, configurable, `management.endpoints.web.base-path`). This also stops Optic pages from creating traces.
 
 ### 8.3 Traces — `OpticSpanExporter`
 
-- Implements `io.opentelemetry.sdk.trace.export.SpanExporter`. Exposed as a bean; Boot's OpenTelemetry auto-configuration adds every `SpanExporter` bean to its batch span processor (verify in Boot 4.1; if not, register via the documented customizer).
+- Implements `io.opentelemetry.sdk.trace.export.SpanExporter`. Exposed as a bean; Boot's OpenTelemetry auto-configuration adds every `SpanExporter` bean to its batch span processor (verified in Boot 4.2; see D-016).
 - `export(Collection<SpanData>)`: map each with `SpanMapper` → `SpanRecord` (truncate attributes per §5), offer `SpanSignal`. Return `CompletableResultCode.ofSuccess()` always (dropping is not a failure).
 - Coexists with OTLP exporters the user configures.
 
@@ -370,7 +385,7 @@ record LogSignal(LogRecord record) implements Signal {}
 
 - `extends AppenderBase<ILoggingEvent>`.
 - Attached programmatically to the root logger by `OpticLoggingAutoConfiguration` (bean implementing `SmartInitializingSingleton`), and re-attached on `ApplicationEnvironmentPreparedEvent`/logging re-initialisation if Boot resets the `LoggerContext`. Idempotent: check by appender name `OPTIC`.
-- Filters: level ≥ `optic.logs.min-level` (default INFO); skip loggers starting with `in.codefarm.optic` to avoid feedback loops.
+- Filters: level ≥ `optic.logs.min-level` (default INFO); skip Optic's own library loggers (`in.codefarm.optic.{api,autoconfigure,collect,histogram,instance,model,query,store,ui}`) to avoid feedback loops (D-018).
 - Mapping: `traceId`/`spanId` from MDC keys `traceId` / `spanId` (configurable), `throwableProxy` → `errorType` + first 20 stack lines.
 - `append()` must be allocation-light: map, offer, return. Never log from inside the appender.
 
@@ -434,7 +449,7 @@ Pure Java services, no web types. Each returns view records ready for templates.
 | `EndpointQuery` | `list(range, instances, sort)` → `List<EndpointRow>`; `detail(endpoint, range, instances)` → `EndpointDetailView` | detail includes latency/throughput/error series, status breakdown, top exceptions, 10 slowest trace ids |
 | `TraceQuery` | `search(TraceSearch)`; `detail(traceId)` → `TraceView` | `TraceView` precomputes waterfall offsets (% of root duration), depth per span, and links to logs |
 | `LogQuery` | `search(LogSearch)` → `LogPage` | |
-| `BusinessQuery` | `list(range, instances)` → `List<BusinessCard>`; `series(name, range, instances)` | |
+| `BusinessMetricQuery` (D-011) | `list(range, instances)` → `List<BusinessCard>`; `series(name, range, instances)` | |
 | `InstanceQuery` | `list()` → `List<InstanceRow>` | |
 
 Aggregation rules:
@@ -553,7 +568,7 @@ optic:
     attribute-patterns: "(?i).*(password|secret|token|authorization|cookie).*"
 ```
 
-- Validate with `@Validated` + Jakarta constraints (`resolution` ≥ 1s, `retention` ≥ `resolution`, `path` starts with `/`, etc.).
+- Validate in the records' compact constructors (`resolution` ≥ 1s, `retention` ≥ `resolution`, `path` starts with `/`, etc.), failing startup with a message naming the property (D-007).
 - Generate configuration metadata (`spring-boot-configuration-processor`) so IDEs autocomplete.
 
 ### 12.2 Auto-configuration and conditions
@@ -562,10 +577,10 @@ optic:
 |---|---|
 | `OpticCoreAutoConfiguration` | `@ConditionalOnBooleanProperty(name="optic.enabled", matchIfMissing=true)` |
 | `OpticHttpAutoConfiguration` | core + `optic.http.enabled` + `@ConditionalOnWebApplication(type=SERVLET)` + `@ConditionalOnClass(ServerRequestObservationContext.class)`; after Boot's observation auto-config |
-| `OpticTracingAutoConfiguration` | core + `optic.traces.enabled` + `@ConditionalOnClass(SpanExporter.class)`; before Boot's OpenTelemetry tracing auto-config so the bean exists when the processor is built (verify ordering) |
+| `OpticTracingAutoConfiguration` | core + `optic.traces.enabled` + `@ConditionalOnClass(SpanExporter.class)`; no ordering against Boot's OpenTelemetry auto-config, which collects exporters lazily (D-016) |
 | `OpticLoggingAutoConfiguration` | core + `optic.logs.enabled` + `@ConditionalOnClass(name="ch.qos.logback.classic.LoggerContext")` + Logback is the active `LoggingSystem` |
 | `OpticBusinessAutoConfiguration` | core + `optic.business.enabled`; config-driven part also `@ConditionalOnClass(Advisor.class, AspectJExpressionPointcut.class)` |
-| `OpticUiAutoConfiguration` | core + `optic.ui.enabled` + `access != DISABLED` + servlet web app + Thymeleaf on classpath |
+| `OpticUiAutoConfiguration` | core + `optic.ui.enabled` + `access != DISABLED` + servlet web app + Thymeleaf on classpath; after Thymeleaf and Boot's servlet security auto-configs so the host's default security chain is kept (D-017) |
 
 All Optic beans are `@ConditionalOnMissingBean` so users can replace any of them (e.g. a custom `MetricStore`).
 
@@ -577,12 +592,13 @@ Adds a **lowest-precedence** property source, so user settings always win:
 
 - `management.tracing.sampling.probability=1.0` (Boot's default is lower; Optic needs traces to show anything in dev). Document clearly; recommend lowering in production.
 - `management.observations.annotations.enabled=true`.
+- `management.otlp.{metrics,tracing,logging}.export.enabled=false`, only when no OTLP endpoint is configured, so apps without a collector don't log export failures (D-013).
 
 ---
 
 ## 13. Threading, performance and memory budget
 
-- Request path cost: one `nanoTime()` at start, one record + one `offer()` at stop. Target < 2 µs p99 added latency (measure with a JMH benchmark in `optic-core/src/jmh` via the `me.champeau.jmh` Gradle plugin — optional but recommended).
+- Request path cost: one `nanoTime()` at start, one record + one `offer()` at stop. Target < 2 µs p99 added latency (a JMH benchmark was optional and is not part of v1).
 - Single flusher thread; all store writes on it. UI reads are concurrent and copy-on-read.
 - Memory: typical apps (≤ 50 endpoints) stay around 15–25 MB; the hard worst case with every default cap full is about 65 MB. Document the formulas in `docs/CONFIGURATION.md`:
   - metrics: up to 500 series × 360 slots × ~250 B ≈ 45 MB when the series cap is full; a 30-endpoint app uses ≈ 3 MB

@@ -21,7 +21,7 @@ Embedded observability starter for Spring Boot ("Trace it. Fix it. Ship it.").
   - `optic.root-conventions` — root: Spotless for `*.gradle.kts` (ktlint) and misc files.
   - Only `optic-sample-app` applies the Spring Boot plugin.
 - UI: Thymeleaf + HTMX 2.x + uPlot 1.6.x, all vendored (no CDNs).
-- Tests: JUnit 5, AssertJ, Spring Boot test, `ApplicationContextRunner`, MockMvc, ArchUnit.
+- Tests: JUnit Jupiter 6, AssertJ, Spring Boot test, `ApplicationContextRunner`, MockMvc, ArchUnit.
 - **Not allowed:** Lombok, reflection tricks, custom annotation processors, Guava/Commons-style utility libs, extra frameworks.
 
 ## 3. Commands
@@ -82,7 +82,7 @@ Run `./gradlew build` before declaring any task done. Never report tests as pass
 - At runtime, **observability must never break the host app**: collectors, interceptors and stores catch, count (`optic.*` self-metric) and drop. Never propagate into a business call.
 - Don't swallow exceptions silently — count them and log at WARN, rate-limited.
 - Use specific exception types; no `catch (Exception)` except at well-defined boundaries (flusher loop, interceptor), and comment why.
-- Never log from inside the Logback appender. Optic's own loggers (`in.codefarm.optic..`) are excluded from capture.
+- Never log from inside the Logback appender. Optic's own library loggers (`in.codefarm.optic.{api,autoconfigure,collect,…}`) are excluded from capture; application code is captured even under `in.codefarm.optic` (D-018).
 
 ### Comments and docs
 - Code should read without comments. Comment the **why** (trade-offs, spec references like `// LLD §7.2`), never the what.

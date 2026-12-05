@@ -123,6 +123,8 @@ All settings: [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
              Logback events, business meters                 never blocks requests          merged histograms
 ```
 
+More detail, with diagrams: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 The request path costs one timestamp and one non-blocking queue offer. If a buffer or store is full, Optic drops
 and counts the data (`optic.buffer.dropped`, `optic.store.*.dropped`) instead of slowing your application down.
 
@@ -149,7 +151,7 @@ Push a version tag (`git tag v0.2.0 && git push origin v0.2.0`). The Release wor
 Maven Central; then press **Publish** at <https://central.sonatype.com/publishing/deployments>. Releases are
 permanent, so check the deployment first. Record the release in [CHANGELOG.md](CHANGELOG.md).
 
-Design: [OPTIC_V1_LLD.md](OPTIC_V1_LLD.md) · Deviations and decisions: [docs/DECISIONS.md](docs/DECISIONS.md) ·
+Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Design: [OPTIC_V1_LLD.md](OPTIC_V1_LLD.md) · Deviations and decisions: [docs/DECISIONS.md](docs/DECISIONS.md) ·
 Conventions: [.claude/CLAUDE.md](.claude/CLAUDE.md)
 
 ---

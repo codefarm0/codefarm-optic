@@ -2,6 +2,27 @@
 
 Deviations from `OPTIC_V1_LLD.md` and choices the spec left open. Newest first.
 
+## D-018 · Log capture skips only Optic's library packages (M8)
+
+LLD §8.4 says to skip every logger starting with `in.codefarm.optic`. That also skipped the sample app
+(`in.codefarm.optic.sample`) and would skip any user code under the same prefix. `OpticLogbackAppender`
+skips only Optic's own library packages (`api`, `autoconfigure`, `collect`, `histogram`, `instance`, `model`,
+`query`, `store`, `ui`), which is enough to prevent feedback loops.
+
+## D-017 · UI auto-configuration runs after Boot's servlet security auto-configurations (M10)
+
+Not in LLD §12.2. If Optic's `SecurityFilterChain` (for `ROLE`/`LOCALHOST` with Security present) is defined
+before `ServletWebSecurityAutoConfiguration` and `ManagementWebSecurityAutoConfiguration`, Boot sees a chain
+and backs off its default one, which would leave the rest of the host app unprotected. Ordering after them
+keeps the host's default chain. Covered by `OpticUiSecurityTest`.
+
+## D-016 · No ordering between tracing and Boot's OpenTelemetry auto-configuration (M7)
+
+LLD §12.2 asks for `OpticTracingAutoConfiguration` to run before Boot's OpenTelemetry tracing
+auto-configuration. That ordering creates an auto-configuration cycle through the meter registry
+auto-configurations. It isn't needed: Boot 4.2 collects `SpanExporter` beans through an `ObjectProvider` when
+the span processor is created, after all bean definitions exist.
+
 ## D-015 · Maven Central publishing with com.vanniktech.maven.publish
 
 Gradle has no official Central Portal plugin, so library modules use `com.vanniktech.maven.publish`
