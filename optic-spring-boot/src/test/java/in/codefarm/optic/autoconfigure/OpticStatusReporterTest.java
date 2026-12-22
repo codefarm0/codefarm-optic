@@ -2,6 +2,7 @@ package in.codefarm.optic.autoconfigure;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import in.codefarm.optic.query.ConfigEntry;
 import in.codefarm.optic.query.ConfigReport;
 import in.codefarm.optic.query.FeatureStatus;
 import java.util.Map;
@@ -30,6 +31,8 @@ class OpticStatusReporterTest {
             OpticStatusReporter reporter = context.getBean(OpticStatusReporter.class);
             Map<String, FeatureStatus> features = byName(reporter.report());
             assertThat(features.values()).allMatch(FeatureStatus::active);
+            assertThat(reporter.report().properties())
+                    .contains(new ConfigEntry("optic.traces.components.packages", "application packages"));
             assertThat(reporter.banner(reporter.features()))
                     .startsWith("Optic ready at http://localhost:-1/optic (http metrics, traces, logs, business;")
                     .endsWith("store=memory)");

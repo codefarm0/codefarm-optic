@@ -2,6 +2,20 @@
 
 Deviations from `OPTIC_V1_LLD.md` and choices the spec left open. Newest first.
 
+## D-020 · Request path capture: details the spike did not cover (M13)
+
+- **The component limit is capped, not rejected.** LLD §19.9 wants `optic.traces.components.max-per-trace` below
+  `max-spans-per-trace`. Failing startup would break applications that already set a small `max-spans-per-trace`
+  and never set the new property, so the value is lowered to `max-spans-per-trace - 1` instead.
+- **Two more skip rules** (LLD §19.3): private methods Spring calls itself, such as a private `@EventListener` or
+  `@GetMapping`, and package-private methods inherited from another package. Neither works on a class proxy.
+- **Interfaces are checked with their parents.** The spike only looked at interfaces a class names directly and
+  missed, for example, an `Advice` implemented through `MethodInterceptor`.
+- **`spring.aop.auto=false` counts as interface proxies**, because Spring then no longer forces class proxies.
+- **Extra self-metric `optic.components.failures`** for "caught and counted" in LLD §19.4.
+- **Cost** (Apple M4 Pro, load average 7, best of 8 runs, five nested calls): about 0.3 µs per sampled call, 0.04 µs
+  unsampled, 7–12 µs per component a failure passes through. The final benchmark is M19.
+
 ## D-019 · A request root replaces a stored span at the cap instead of exceeding it (M12)
 
 The first draft of LLD §19.6 always accepted root spans, even when a trace had reached

@@ -5,3 +5,4 @@ in.codefarm.optic.autoconfigure.OpticUiAutoConfiguration
 in.codefarm.optic.autoconfigure.OpticTracingAutoConfiguration
 in.codefarm.optic.autoconfigure.OpticLoggingAutoConfiguration
 in.codefarm.optic.autoconfigure.OpticBusinessAutoConfiguration
+in.codefarm.optic.autoconfigure.OpticComponentAutoConfiguration

@@ -30,6 +30,9 @@ nothing. Your IDE autocompletes these properties from the generated configuratio
 | `optic.metrics.retention` | `1h` | How long buckets are kept; at least the resolution. |
 | `optic.redact.attribute-patterns` | `(?i).*(password|secret|token|authorization|cookie).*` | Regular expression; span attributes whose key matches are replaced with "***". |
 | `optic.store.type` | `MEMORY` | Store implementation. |
+| `optic.traces.components.enabled` | `true` | Whether calls to application components are recorded as spans. |
+| `optic.traces.components.max-per-trace` | `100` | Maximum number of component spans recorded per trace; kept below max-spans-per-trace. |
+| `optic.traces.components.packages` |  | Comma-separated list of packages whose components are recorded; the application's own packages when empty. |
 | `optic.traces.enabled` | `true` | Whether finished spans are captured. |
 | `optic.traces.keep-errors` | `200` | Number of most recent error traces kept in addition to recent traces. |
 | `optic.traces.keep-slowest` | `50` | Number of slowest traces kept in addition to recent traces. |
@@ -96,6 +99,25 @@ opticMetrics.counter("signups.completed", "plan", plan).increment();
 opticMetrics.gauge("cart.open", carts, Carts::openCount);
 ```
 
+### Request path (component spans)
+
+Each trace shows the Spring components the request went through (`@Controller`, `@Service`, `@Repository`,
+`@Component` and Spring Data repositories), as one span per call. Method arguments and return values are never recorded.
+
+```yaml
+optic:
+  traces:
+    components:
+      packages: com.shop, com.billing   # default: the package of your @SpringBootApplication class
+```
+
+- Calls that don't pass through a Spring proxy are not visible: private and static methods, `this.method()`, and
+  objects created with `new`.
+- Classes that can't be proxied safely are skipped, for example `final` classes, records, and classes with `final`
+  methods or non-private fields.
+- Component spans are ordinary spans, so a configured OTLP exporter sends them too, which can raise the bill of a
+  tracing vendor. Set `optic.traces.components.enabled=false` to switch them off.
+
 ### Turning features off
 
 ```yaml
@@ -132,12 +154,13 @@ Optic never records request bodies, headers, cookies or query strings. Span attr
 ## Memory budget
 
 All stores are bounded. Typical applications (up to ~50 endpoints) use about **15–25 MB**; with every default cap
-full the worst case is about **65 MB**.
+full the worst case is about **65 MB** at ~20 spans per trace. Requests that cross many components store more spans:
+on small heaps lower `optic.traces.max-traces`, `optic.traces.components.max-per-trace` or the sampling probability.
 
 | Store | Formula | Defaults |
 |---|---|---|
 | Metrics | `series × (retention / resolution) × ~250 B` | 500 series × 360 slots × 250 B ≈ **45 MB** when the series cap is full; a 30-endpoint app ≈ **3 MB** |
-| Traces | `(max-traces + keep-errors + keep-slowest) × spans per trace × ~600 B` | ~1,000 traces × ~20 spans × 600 B ≈ **12 MB** |
+| Traces | `(max-traces + keep-errors + keep-slowest) × spans per trace × ~600 B` | ~1,000 traces × ~20 spans × 600 B ≈ **12 MB**; ≈ **76 MB** if every trace reaches the 100-component limit |
 | Logs | `buffer-size × ~600 B` | 10,000 × 600 B ≈ **6 MB** |
 | Buffers | `capacity × ~150 B` while waiting for the next flush (normally almost empty) | < 1 MB in steady state; a completely full span buffer briefly holds 40,000 × ~600 B ≈ **24 MB** |
 
@@ -154,5 +177,7 @@ When a cap is reached Optic drops new data and counts it instead of growing: wat
 | `optic.store.write.failures{store}` | Failed store writes (data dropped, application unaffected). |
 | `optic.store.series` / `optic.store.series.dropped` | Metric series stored / rejected by `optic.metrics.max-series`. |
 | `optic.store.traces` / `optic.store.spans.dropped` | Traces kept / spans dropped by `optic.traces.max-spans-per-trace`. |
+| `optic.components.dropped` | Component calls not recorded because the trace reached `optic.traces.components.max-per-trace`. |
+| `optic.components.failures` | Component calls not recorded because of an error (application unaffected). |
 | `optic.store.logs` | Log records kept. |
 | `optic.business.eval.failures{metric}` | SpEL evaluation failures in config-driven business metrics. |

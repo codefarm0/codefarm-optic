@@ -166,6 +166,13 @@ public final class OpticStatusReporter implements ConfigReportSource, Applicatio
         add(entries, "optic.traces.max-spans-per-trace", traces.maxSpansPerTrace());
         add(entries, "optic.traces.keep-errors", traces.keepErrors());
         add(entries, "optic.traces.keep-slowest", traces.keepSlowest());
+        OpticProperties.Components components = traces.components();
+        add(entries, "optic.traces.components.enabled", components.enabled());
+        add(
+                entries,
+                "optic.traces.components.packages",
+                components.packages().isEmpty() ? "application packages" : String.join(", ", components.packages()));
+        add(entries, "optic.traces.components.max-per-trace", components.maxPerTrace());
         OpticProperties.Logs logs = properties.logs();
         add(entries, "optic.logs.enabled", logs.enabled());
         add(entries, "optic.logs.min-level", logs.minLevel());

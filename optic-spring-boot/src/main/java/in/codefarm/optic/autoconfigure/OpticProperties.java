@@ -87,19 +87,48 @@ public record OpticProperties(
      * @param maxSpansPerTrace Maximum number of spans kept per trace.
      * @param keepErrors Number of most recent error traces kept in addition to recent traces.
      * @param keepSlowest Number of slowest traces kept in addition to recent traces.
+     * @param components Request path settings.
      */
     public record Traces(
             @DefaultValue("true") boolean enabled,
             @DefaultValue("1000") int maxTraces,
             @DefaultValue("200") int maxSpansPerTrace,
             @DefaultValue("200") int keepErrors,
-            @DefaultValue("50") int keepSlowest) {
+            @DefaultValue("50") int keepSlowest,
+            @DefaultValue Components components) {
 
         public Traces {
             requirePositive(maxTraces, "optic.traces.max-traces");
             requirePositive(maxSpansPerTrace, "optic.traces.max-spans-per-trace");
             requireNotNegative(keepErrors, "optic.traces.keep-errors");
             requireNotNegative(keepSlowest, "optic.traces.keep-slowest");
+            components = components.cappedBelow(maxSpansPerTrace);
+        }
+    }
+
+    /**
+     * Request path settings.
+     *
+     * @param enabled Whether calls to application components are recorded as spans.
+     * @param packages Comma-separated list of packages whose components are recorded; the application's own packages
+     * when empty.
+     * @param maxPerTrace Maximum number of component spans recorded per trace; kept below max-spans-per-trace.
+     */
+    public record Components(
+            @DefaultValue("true") boolean enabled,
+            @DefaultValue List<String> packages,
+            @DefaultValue("100") int maxPerTrace) {
+
+        public Components {
+            requirePositive(maxPerTrace, "optic.traces.components.max-per-trace");
+            packages = List.copyOf(packages);
+        }
+
+        // DECISION: capped instead of rejected, so an application that already uses a small max-spans-per-trace
+        // still starts after upgrading (D-020).
+        private Components cappedBelow(int maxSpansPerTrace) {
+            int cap = Math.max(1, maxSpansPerTrace - 1);
+            return maxPerTrace <= cap ? this : new Components(enabled, packages, cap);
         }
     }
 

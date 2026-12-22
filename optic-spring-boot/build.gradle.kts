@@ -17,6 +17,7 @@ dependencies {
     compileOnly(libs.logback.classic)
     compileOnly(libs.spring.aop)
     compileOnly(libs.aspectjweaver)
+    compileOnly(libs.micrometer.tracing)
     compileOnly(libs.spring.security.config)
     compileOnly(libs.spring.security.web)
 
@@ -32,6 +33,8 @@ dependencies {
     testImplementation(libs.logback.classic)
     testImplementation(libs.spring.aop)
     testImplementation(libs.aspectjweaver)
+    testImplementation(libs.micrometer.tracing.bridge.otel)
+    testImplementation(libs.opentelemetry.sdk.testing)
     testImplementation(libs.spring.boot.starter.webmvc)
     testImplementation(libs.spring.boot.starter.thymeleaf)
     testImplementation(libs.spring.boot.starter.webmvc.test)

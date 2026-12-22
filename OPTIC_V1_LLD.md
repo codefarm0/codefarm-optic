@@ -677,7 +677,7 @@ M1–M11 are v1. 0.2.0 continues with M12–M19 in §19.13.
 
 ## 19. Request path — component spans (0.2.0)
 
-> **Status:** M12 (§19.6) is built; the rest is designed, not built. A throwaway spike against Spring Boot 4.2.0 on JDK 25 confirmed the approach; its
+> **Status:** M12 (§19.6) and M13 (§19.3, §19.4, component properties of §19.9) are built; the rest is designed, not built. A throwaway spike against Spring Boot 4.2.0 on JDK 25 confirmed the approach; its
 > results are in §19.11. Where this section changes a v1 rule, the v1 section links here.
 
 ### 19.1 Goal and scope
@@ -714,6 +714,7 @@ New and changed types:
 | Module | Type | Role |
 |---|---|---|
 | `optic-core` `collect.component` | `ComponentEligibility` (`ClassFilter`) | decides which bean classes are traced (§19.3), remembers skipped ones with a reason |
+| | `ComponentPointcut` | combines it with the method rules (§19.3) |
 | | `ComponentSpanInterceptor` (`MethodInterceptor`) | opens the span (§19.4) |
 | | `ComponentBudget` | per-trace span limit, carried in the OpenTelemetry `Context` |
 | `optic-core` `query` | `RequestPath`, `PathStep`, `FlowDiagram`, `SkippedComponent` | view records (§19.7) |
@@ -737,8 +738,10 @@ Proxying a bean that was not proxied before can break the host app, so a candida
 | is `final` or a `record` | startup fails |
 | is `sealed` | startup fails |
 | is `private`, or has only private constructors | startup fails |
-| has any interface, while `spring.aop.proxy-target-class=false` | startup fails if the bean is injected by its class |
+| has any interface, while `spring.aop.proxy-target-class=false` or `spring.aop.auto=false` | startup fails if the bean is injected by its class |
 | has or inherits a non-private `final` instance method | the method runs on the proxy, whose fields are null: `NullPointerException` |
+| has a private method Spring calls itself (`@GetMapping`, `@EventListener`, `@Scheduled`, … — any annotation marked `@Reflective`) | startup fails, or the method runs on the proxy: `NullPointerException` |
+| inherits a package-private method from another package | the method runs on the proxy, like a `final` one |
 | has a `public` or package-private instance field | readers of the field see null |
 | is a servlet `Filter` or `Servlet` | `NullPointerException` during filter init |
 | is a `BeanPostProcessor`, `BeanFactoryPostProcessor`, `Advisor`, `Advice`, `AopInfrastructureBean` or `@Aspect` | infrastructure, created too early to proxy |
@@ -772,6 +775,7 @@ public @Nullable Object invoke(MethodInvocation call) throws Throwable {
 - **Budget on entry:** the limit is spent when a call starts, so callers are always recorded before their callees and the tree stays connected. The outermost component span ends last and carries `optic.components.dropped=<n>` when calls were left out.
 - **Never break the call:** a failure inside Optic's own code before or after `proceed()` is caught and counted. `proceed()` runs exactly once, and its exception is rethrown unchanged.
 - **`Tracer` is resolved lazily** through `ObjectProvider`, on the first sampled call, so the advisor never initialises tracing early.
+- **Budget before span:** open the budget's scope before creating the span. Micrometer spans restore the context they were created in, so a budget added afterwards is lost.
 - **Advisor order:** `Ordered.HIGHEST_PRECEDENCE + 100`, outside `@Transactional`, so a service span includes commit time.
 - The span measures the method call. For methods returning a future, that is the time to return it, not to complete it.
 
@@ -884,13 +888,13 @@ optic:
     components:
       enabled: true
       packages: []           # default: the application's auto-configuration packages
-      max-per-trace: 100     # 1 or more, below max-spans-per-trace
+      max-per-trace: 100     # 1 or more; capped below max-spans-per-trace (D-020)
     response-header:         # unset = no header, e.g. X-Trace-Id
   buffer:
     span-capacity: 40000     # was 10000
 ```
 
-New self-metric, tagged `optic.internal=true`: `optic.components.dropped`, the calls left out by the per-trace limit.
+New self-metrics, tagged `optic.internal=true`: `optic.components.dropped`, the calls left out by the per-trace limit, and `optic.components.failures`, the calls Optic could not record because of an error.
 
 **Other backends:** component spans are ordinary spans, so a configured OTLP exporter sends them too, which can raise a vendor bill. There is no "Optic only" switch: hiding them from OTLP would leave its traces with missing parents. Document it next to the on/off property.
 
@@ -960,7 +964,7 @@ The benchmark is a manual run; don't add JMH to the build.
 
 ### 19.14 To verify while building
 
-1. The cost of a failing call through several components: each layer records the exception, including its stack trace. If it is expensive, record the full exception only at the origin.
+1. ~~The cost of a failing call through several components.~~ Checked in M13: about 7–12 µs per layer, so every layer records the full exception.
 2. Whether Boot 4.2 registers a span `ThreadLocalAccessor` in some setups, so Optic never adds a second one.
 3. The order of Boot's server observation filter, for the response header filter.
 4. That Boot's default sampler follows the caller's decision, with a `traceparent` ending in `-00`.
