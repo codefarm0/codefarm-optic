@@ -1,5 +1,6 @@
 package in.codefarm.optic.store.memory;
 
+import in.codefarm.optic.model.SpanKind;
 import in.codefarm.optic.model.SpanRecord;
 import in.codefarm.optic.model.SpanStatus;
 import in.codefarm.optic.store.spi.TraceDetail;
@@ -10,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /** Spans of one trace plus its summary. Mutated only under the trace store's write lock. */
@@ -33,13 +35,37 @@ final class TraceEntry {
         this.summary = summarize();
     }
 
-    /** Adds a span; returns {@code false} if it was dropped (duplicate or span cap reached). */
+    /**
+     * Adds a span; returns {@code false} if a span was dropped: this one (duplicate or span cap reached), or the one a
+     * request root replaced at the cap.
+     */
     boolean add(SpanRecord span) {
-        if (spans.size() >= maxSpans || !spanIds.add(span.spanId())) {
+        if (spanIds.contains(span.spanId())) {
             return false;
         }
+        boolean full = spans.size() >= maxSpans;
+        if (full && !(isRequestRoot(span) && removeReplaceableSpan())) {
+            return false;
+        }
+        spanIds.add(span.spanId());
         spans.add(span);
-        return true;
+        return !full;
+    }
+
+    /** The root ends last, so at the cap it must still get in or the trace loses its name and route (LLD §19.6). */
+    private static boolean isRequestRoot(SpanRecord span) {
+        return span.parentSpanId() == null || span.kind() == SpanKind.SERVER;
+    }
+
+    /** Children end before their parents, so the earliest arrival is a leaf. Failed spans are the last to go. */
+    private boolean removeReplaceableSpan() {
+        Optional<SpanRecord> replaceable =
+                spans.stream().filter(span -> !isRequestRoot(span)).min(Comparator.comparing(SpanRecord::isError));
+        replaceable.ifPresent(span -> {
+            spans.remove(span);
+            spanIds.remove(span.spanId());
+        });
+        return replaceable.isPresent();
     }
 
     void refreshSummary() {
@@ -70,16 +96,24 @@ final class TraceEntry {
                 .map(SpanRecord::end)
                 .max(Comparator.naturalOrder())
                 .orElseThrow();
-        SpanStatus status = spans.stream().anyMatch(SpanRecord::isError) ? SpanStatus.ERROR : root.status();
         return new TraceSummary(
                 traceId,
                 root.name(),
                 root.attributes().get(HTTP_ROUTE_ATTRIBUTE),
                 start,
                 Duration.between(start, end),
-                status,
+                status(root),
                 spans.size(),
                 root.instance());
+    }
+
+    /** A failed component span is not a failed request: its caller may have handled the exception (LLD §19.6). */
+    private SpanStatus status(SpanRecord root) {
+        if (spans.stream().anyMatch(span -> span.isError() && !span.isComponent())) {
+            return SpanStatus.ERROR;
+        }
+        // A component is only the root until the real one arrives.
+        return root.isError() ? SpanStatus.UNSET : root.status();
     }
 
     /** Root = span without parent, or whose parent is not in this trace; earliest start wins. */

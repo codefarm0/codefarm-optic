@@ -21,6 +21,9 @@ public record SpanRecord(
         @Nullable String errorMessage,
         Map<String, String> attributes) {
 
+    /** Present on spans Optic creates for application components; the value is the component type (LLD §19.4). */
+    public static final String COMPONENT_ATTRIBUTE = "optic.component";
+
     public static final int MAX_ATTRIBUTES = 32;
     public static final int MAX_ATTRIBUTE_VALUE_LENGTH = 256;
 
@@ -42,5 +45,9 @@ public record SpanRecord(
 
     public boolean isError() {
         return status == SpanStatus.ERROR;
+    }
+
+    public boolean isComponent() {
+        return attributes.containsKey(COMPONENT_ATTRIBUTE);
     }
 }

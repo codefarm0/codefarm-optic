@@ -5,6 +5,9 @@ before 1.0, minor versions may change the `optic.*` properties.
 
 ## [Unreleased]
 
+- Traces that reach `optic.traces.max-spans-per-trace` keep their HTTP root span, name and route.
+- `optic.buffer.span-capacity` now defaults to `40000` (was `10000`), so bursts drop fewer spans.
+
 ## [0.1.0] - 2026-12-05
 
 First public release on Maven Central (`in.codefarm.optic:optic-spring-boot-starter`).

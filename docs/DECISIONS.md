@@ -2,6 +2,14 @@
 
 Deviations from `OPTIC_V1_LLD.md` and choices the spec left open. Newest first.
 
+## D-019 · A request root replaces a stored span at the cap instead of exceeding it (M12)
+
+The first draft of LLD §19.6 always accepted root spans, even when a trace had reached
+`optic.traces.max-spans-per-trace`. Callers choose the trace id through `traceparent`, so a client that reuses one
+id would add a `SERVER` span per request without limit. `TraceEntry` therefore drops one stored span to make room:
+the earliest arrival, which is a leaf because children end first, and a failed span only if nothing else is left.
+If only roots are stored, the new one is dropped. Either way it counts in `optic.store.spans.dropped`.
+
 ## D-018 · Log capture skips only Optic's library packages (M8)
 
 LLD §8.4 says to skip every logger starting with `in.codefarm.optic`. That also skipped the sample app

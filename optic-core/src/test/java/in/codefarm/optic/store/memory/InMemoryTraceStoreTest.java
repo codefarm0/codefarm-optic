@@ -4,6 +4,7 @@ import static in.codefarm.optic.testing.Fixtures.T0;
 import static in.codefarm.optic.testing.Fixtures.span;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import in.codefarm.optic.model.SpanKind;
 import in.codefarm.optic.model.SpanRecord;
 import in.codefarm.optic.model.SpanStatus;
 import in.codefarm.optic.store.spi.InstanceFilter;
@@ -11,7 +12,10 @@ import in.codefarm.optic.store.spi.TraceSearch;
 import in.codefarm.optic.store.spi.TraceSummary;
 import in.codefarm.optic.testing.MutableClock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 class InMemoryTraceStoreTest {
@@ -86,6 +90,92 @@ class InMemoryTraceStoreTest {
     }
 
     @Test
+    void keepsRootAndRouteWhenItArrivesAtTheSpanCap() {
+        var store = new InMemoryTraceStore(clock, capOf(3));
+
+        store.write(List.of(
+                span("t1", "a", "root", T0.plusMillis(1), 1),
+                span("t1", "b", "root", T0.plusMillis(2), 1),
+                span("t1", "c", "root", T0.plusMillis(3), 1)));
+        store.write(List.of(serverSpan("t1", "root", "remote-parent", T0)));
+
+        var trace = store.findTrace("t1").orElseThrow();
+        assertThat(trace.summary().rootName()).isEqualTo("span-root");
+        assertThat(trace.summary().route()).isEqualTo("/api/orders/{id}");
+        assertThat(trace.spans()).extracting(SpanRecord::spanId).containsExactly("root", "b", "c");
+        assertThat(store.droppedSpans()).isEqualTo(1);
+    }
+
+    @Test
+    void prefersReplacingSuccessfulSpansWhenRootArrivesAtTheCap() {
+        var store = new InMemoryTraceStore(clock, capOf(2));
+
+        store.write(List.of(
+                span("t1", "failed", "root", T0.plusMillis(1), 1, SpanStatus.ERROR),
+                span("t1", "ok", "root", T0.plusMillis(2), 1),
+                serverSpan("t1", "root", null, T0)));
+
+        assertThat(store.findTrace("t1").orElseThrow().spans())
+                .extracting(SpanRecord::spanId)
+                .containsExactly("root", "failed");
+    }
+
+    @Test
+    void staysBoundedWhenOneTraceIdIsReusedForManyRequests() {
+        var store = new InMemoryTraceStore(clock, capOf(3));
+
+        for (int i = 0; i < 10; i++) {
+            store.write(List.of(serverSpan("t1", "request-" + i, "remote-parent", T0.plusMillis(i))));
+        }
+
+        assertThat(store.findTrace("t1").orElseThrow().spans()).hasSize(3);
+        assertThat(store.droppedSpans()).isEqualTo(7);
+    }
+
+    @Test
+    void ignoresDuplicateRootAtTheCap() {
+        var store = new InMemoryTraceStore(clock, capOf(2));
+        var root = serverSpan("t1", "root", null, T0);
+
+        store.write(List.of(span("t1", "a", "root", T0.plusMillis(1), 1), root, root));
+
+        assertThat(store.findTrace("t1").orElseThrow().spans())
+                .extracting(SpanRecord::spanId)
+                .containsExactly("root", "a");
+    }
+
+    @Test
+    void failedComponentSpanDoesNotFailTheTrace() {
+        var store = new InMemoryTraceStore(clock, InMemoryTraceStore.Limits.defaults());
+
+        store.write(List.of(failedComponentSpan("t1", "component", "root"), serverSpan("t1", "root", null, T0)));
+
+        assertThat(store.findTrace("t1").orElseThrow().summary().isError()).isFalse();
+    }
+
+    @Test
+    void failedComponentSpanArrivingBeforeItsRootDoesNotUseTheErrorReservoir() {
+        var limits = new InMemoryTraceStore.Limits(1, 200, 5, 0, Duration.ofHours(1));
+        var store = new InMemoryTraceStore(clock, limits);
+
+        store.write(List.of(failedComponentSpan("t1", "component", "root")));
+        store.write(List.of(serverSpan("t1", "root", null, T0)));
+        store.write(List.of(serverSpan("t2", "root", null, T0.plusMillis(5))));
+
+        assertThat(store.findTrace("t1")).isEmpty();
+    }
+
+    @Test
+    void failedRootStillFailsTheTraceWithComponentSpans() {
+        var store = new InMemoryTraceStore(clock, InMemoryTraceStore.Limits.defaults());
+
+        store.write(List.of(
+                failedComponentSpan("t1", "component", "root"), span("t1", "root", null, T0, 100, SpanStatus.ERROR)));
+
+        assertThat(store.findTrace("t1").orElseThrow().summary().isError()).isTrue();
+    }
+
+    @Test
     void searchFiltersByDurationErrorsAndOrdersNewestFirst() {
         var store = new InMemoryTraceStore(clock, InMemoryTraceStore.Limits.defaults());
         store.write(List.of(
@@ -101,5 +191,39 @@ class InMemoryTraceStoreTest {
                 .extracting(TraceSummary::traceId)
                 .containsExactly("new-slow-error", "old-slow");
         assertThat(store.findTraces(errors)).extracting(TraceSummary::traceId).containsExactly("new-slow-error");
+    }
+
+    private static InMemoryTraceStore.Limits capOf(int maxSpansPerTrace) {
+        return new InMemoryTraceStore.Limits(10, maxSpansPerTrace, 0, 0, Duration.ofHours(1));
+    }
+
+    private static SpanRecord serverSpan(String traceId, String spanId, @Nullable String parentSpanId, Instant start) {
+        return copy(
+                span(traceId, spanId, parentSpanId, start, 100),
+                SpanKind.SERVER,
+                Map.of("http.route", "/api/orders/{id}"));
+    }
+
+    private static SpanRecord failedComponentSpan(String traceId, String spanId, String parentSpanId) {
+        return copy(
+                span(traceId, spanId, parentSpanId, T0.plusMillis(1), 1, SpanStatus.ERROR),
+                SpanKind.INTERNAL,
+                Map.of(SpanRecord.COMPONENT_ATTRIBUTE, "service"));
+    }
+
+    private static SpanRecord copy(SpanRecord span, SpanKind kind, Map<String, String> attributes) {
+        return new SpanRecord(
+                span.traceId(),
+                span.spanId(),
+                span.parentSpanId(),
+                span.name(),
+                kind,
+                span.instance(),
+                span.start(),
+                span.duration(),
+                span.status(),
+                span.errorType(),
+                span.errorMessage(),
+                attributes);
     }
 }

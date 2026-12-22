@@ -11,7 +11,7 @@ nothing. Your IDE autocompletes these properties from the generated configuratio
 |---|---|---|
 | `optic.buffer.http-capacity` | `20000` | Maximum buffered HTTP measurements between flushes. |
 | `optic.buffer.log-capacity` | `10000` | Maximum buffered log events between flushes. |
-| `optic.buffer.span-capacity` | `10000` | Maximum buffered spans between flushes. |
+| `optic.buffer.span-capacity` | `40000` | Maximum buffered spans between flushes. |
 | `optic.business.enabled` | `true` | Whether business metrics are collected. |
 | `optic.business.max-tag-values` | `50` | Maximum distinct values per tag per metric; further values become "other". |
 | `optic.business.metrics` |  | Config-driven business metric rules. |
@@ -139,7 +139,7 @@ full the worst case is about **65 MB**.
 | Metrics | `series × (retention / resolution) × ~250 B` | 500 series × 360 slots × 250 B ≈ **45 MB** when the series cap is full; a 30-endpoint app ≈ **3 MB** |
 | Traces | `(max-traces + keep-errors + keep-slowest) × spans per trace × ~600 B` | ~1,000 traces × ~20 spans × 600 B ≈ **12 MB** |
 | Logs | `buffer-size × ~600 B` | 10,000 × 600 B ≈ **6 MB** |
-| Buffers | `capacity × ~150 B` while waiting for the next flush (normally almost empty) | < 1 MB in steady state |
+| Buffers | `capacity × ~150 B` while waiting for the next flush (normally almost empty) | < 1 MB in steady state; a completely full span buffer briefly holds 40,000 × ~600 B ≈ **24 MB** |
 
 When a cap is reached Optic drops new data and counts it instead of growing: watch `optic.buffer.dropped`,
 `optic.store.series.dropped` and `optic.store.spans.dropped` (all tagged `optic.internal=true`).

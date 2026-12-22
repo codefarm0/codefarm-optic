@@ -184,7 +184,7 @@ public record OpticProperties(
      */
     public record Buffer(
             @DefaultValue("20000") int httpCapacity,
-            @DefaultValue("10000") int spanCapacity,
+            @DefaultValue("40000") int spanCapacity,
             @DefaultValue("10000") int logCapacity) {
 
         public Buffer {
