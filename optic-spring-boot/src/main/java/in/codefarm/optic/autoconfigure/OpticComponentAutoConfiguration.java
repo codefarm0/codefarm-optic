@@ -5,8 +5,10 @@ import in.codefarm.optic.collect.buffer.SignalFlusher;
 import in.codefarm.optic.collect.component.ComponentEligibility;
 import in.codefarm.optic.collect.component.ComponentPointcut;
 import in.codefarm.optic.collect.component.ComponentSpanInterceptor;
+import io.micrometer.context.ContextRegistry;
 import io.micrometer.core.instrument.FunctionCounter;
 import io.micrometer.core.instrument.binder.MeterBinder;
+import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.tracing.Tracer;
 import java.util.List;
 import org.springframework.aop.Advisor;
@@ -21,6 +23,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProp
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Role;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.Environment;
@@ -97,5 +100,17 @@ public final class OpticComponentAutoConfiguration {
         return environment.getProperty("management.observations.annotations.enabled", Boolean.class, false)
                 && ClassUtils.isPresent(
                         "org.aspectj.weaver.Advice", OpticComponentAutoConfiguration.class.getClassLoader());
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "io.micrometer.context.ContextRegistry")
+    static class ContextPropagationConfiguration {
+
+        @Bean
+        SpanContextPropagation opticSpanContextPropagation(
+                ObjectProvider<Tracer> tracer, ObjectProvider<ObservationRegistry> observations) {
+            return SpanContextPropagation.register(
+                    ContextRegistry.getInstance(), tracer.getIfUnique(), observations.getIfUnique());
+        }
     }
 }

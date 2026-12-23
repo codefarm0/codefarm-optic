@@ -677,7 +677,7 @@ M1–M11 are v1. 0.2.0 continues with M12–M19 in §19.13.
 
 ## 19. Request path — component spans (0.2.0)
 
-> **Status:** M12 (§19.6) and M13 (§19.3, §19.4, component properties of §19.9) are built, and M14 was tried on the sample app (D-021); the rest is designed, not built. A throwaway spike against Spring Boot 4.2.0 on JDK 25 confirmed the approach; its
+> **Status:** M12 (§19.6) and M13 (§19.3, §19.4, component properties of §19.9) are built, M14 was tried on the sample app (D-021), and M15 (§19.5) is built (D-022); the rest is designed, not built. A throwaway spike against Spring Boot 4.2.0 on JDK 25 confirmed the approach; its
 > results are in §19.11. Where this section changes a v1 rule, the v1 section links here.
 
 ### 19.1 Goal and scope
@@ -792,7 +792,7 @@ public @Nullable Object invoke(MethodInvocation call) throws Throwable {
 
 - Optic does **not** turn on `propagate-context`: it changes how the host's tasks run, so it is the user's choice. Document it in `docs/CONFIGURATION.md`.
 - With propagation on, async spans attach to the HTTP span instead of the calling component, because only the current `Observation` travels. Register Micrometer's `ObservationAwareSpanThreadLocalAccessor` in the `ContextRegistry` when no accessor with its key exists, and remove it when the context closes: the registry is shared by the whole JVM.
-- The budget does not cross threads. Propagated work starts a new one, so `max-spans-per-trace` stays the hard limit per trace.
+- The budget travels with the calling component's span, so propagated work counts towards the same `max-per-trace` (D-022). Calls dropped after the outermost component has returned are in the `optic.components.dropped` metric, but not in its span attribute.
 
 ### 19.6 Trace store changes
 
@@ -965,7 +965,7 @@ The benchmark is a manual run; don't add JMH to the build.
 ### 19.14 To verify while building
 
 1. ~~The cost of a failing call through several components.~~ Checked in M13: about 7–12 µs per layer, so every layer records the full exception.
-2. Whether Boot 4.2 registers a span `ThreadLocalAccessor` in some setups, so Optic never adds a second one.
+2. ~~Whether Boot 4.2 registers a span `ThreadLocalAccessor` in some setups, so Optic never adds a second one.~~ Checked in M15: Boot 4.2.0 registers none; Optic still backs off when one exists (D-022).
 3. The order of Boot's server observation filter, for the response header filter.
 4. That Boot's default sampler follows the caller's decision, with a `traceparent` ending in `-00`.
 5. That `client.name` reaches the stored span for `RestClient`, `WebClient` and declarative HTTP clients.

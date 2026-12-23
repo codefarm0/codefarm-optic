@@ -2,6 +2,18 @@
 
 Deviations from `OPTIC_V1_LLD.md` and choices the spec left open. Newest first.
 
+## D-022 · Async work shares the component limit of its trace (M15)
+
+- **The budget crosses threads**, unlike LLD §19.5 first said. A Micrometer span restores the OpenTelemetry context it
+  was created in, and that context holds the budget. One limit per trace is also the better behaviour, so it stays.
+  Calls dropped after the outermost component has returned are counted in the `optic.components.dropped` metric, but
+  can no longer be added to that component's span.
+- **Boot 4.2.0 registers no span `ThreadLocalAccessor`**, only Micrometer's `Observation` accessor is loaded
+  (LLD §19.14, item 2). Optic adds one, and backs off when one with the same key exists.
+- **Two Optic applications in one JVM** (for example cached test contexts) share the first one's accessor. When that
+  application closes, async work in the other attaches to the HTTP span again until it restarts. Accepted: avoiding it
+  needs static reference counting.
+
 ## D-021 · Request path trial ran on the sample app (M14)
 
 LLD §19.13 asks for a real application. The project owner chose `optic-sample-app` instead, so the trial confirms

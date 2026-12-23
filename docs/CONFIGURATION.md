@@ -115,6 +115,10 @@ optic:
   objects created with `new`.
 - Classes that can't be proxied safely are skipped, for example `final` classes, records, and classes with `final`
   methods or non-private fields.
+- Work on other threads is recorded only when the application propagates its context. For `@Async` methods and Boot's
+  task executor, set `spring.task.execution.propagate-context=true`: they then appear under the component that started
+  them. Optic leaves this off because it changes how your tasks run. Your own executors need a
+  `ContextPropagatingTaskDecorator` or similar.
 - Component spans are ordinary spans, so a configured OTLP exporter sends them too, which can raise the bill of a
   tracing vendor. Set `optic.traces.components.enabled=false` to switch them off.
 
