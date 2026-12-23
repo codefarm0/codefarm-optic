@@ -2,6 +2,31 @@
 
 Deviations from `OPTIC_V1_LLD.md` and choices the spec left open. Newest first.
 
+## D-021 · Request path trial ran on the sample app (M14)
+
+LLD §19.13 asks for a real application. The project owner chose `optic-sample-app` instead, so the trial confirms
+correctness and cost, but not coverage of a large codebase.
+
+**Coverage:** nine requests (success, 400, 404, 500, 504, demo endpoints) were compared with the code. Every component
+call appeared once, in order, with the right failure. All 10 components that a request can reach were traced;
+only the `@SpringBootApplication` class was skipped (`@Configuration`). No change to the rules in LLD §19.3.
+
+| Measurement | Off | On |
+|---|---|---|
+| Startup, sample app (median of 8) | 1.77 s | 1.71 s (no measurable difference) |
+| Startup, plus 300 generated services (median of 8) | 2.05 s | 2.51 s (≈ 1.5 ms per bean) |
+| `POST /api/orders`, p50 / p99 | 78 / 165 µs | 80 / 188 µs |
+| `GET /api/products`, p50 / p99 | 59 / 116 µs | 62 / 140 µs |
+
+Latency: 12 alternating rounds of 3,000 requests, one connection, every request sampled, Apple M4 Pro, load average
+about 5. Each of these requests records only two component spans.
+
+**For M16:** `@Observed` methods have no `optic.component` attribute, so Steps can't show their component type.
+
+**Still unproven:** Spring Data repositories and HTTP client proxies in a full application, `@Bean`-declared classes
+without a stereotype, `@Async`, security and other third-party proxies, and Kotlin. Try a real application before
+releasing 0.2.0.
+
 ## D-020 · Request path capture: details the spike did not cover (M13)
 
 - **The component limit is capped, not rejected.** LLD §19.9 wants `optic.traces.components.max-per-trace` below

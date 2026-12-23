@@ -677,7 +677,7 @@ M1–M11 are v1. 0.2.0 continues with M12–M19 in §19.13.
 
 ## 19. Request path — component spans (0.2.0)
 
-> **Status:** M12 (§19.6) and M13 (§19.3, §19.4, component properties of §19.9) are built; the rest is designed, not built. A throwaway spike against Spring Boot 4.2.0 on JDK 25 confirmed the approach; its
+> **Status:** M12 (§19.6) and M13 (§19.3, §19.4, component properties of §19.9) are built, and M14 was tried on the sample app (D-021); the rest is designed, not built. A throwaway spike against Spring Boot 4.2.0 on JDK 25 confirmed the approach; its
 > results are in §19.11. Where this section changes a v1 rule, the v1 section links here.
 
 ### 19.1 Goal and scope
