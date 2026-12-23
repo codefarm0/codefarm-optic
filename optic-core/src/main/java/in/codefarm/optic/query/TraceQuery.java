@@ -11,14 +11,9 @@ import in.codefarm.optic.store.spi.TraceStore;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
 
@@ -62,7 +57,11 @@ public final class TraceQuery {
 
     public Optional<TraceView> detail(String traceId) {
         return traces.findTrace(traceId)
-                .map(detail -> new TraceView(TraceRow.of(detail.summary()), waterfall(detail), logsOf(traceId)));
+                .map(detail -> new TraceView(
+                        TraceRow.of(detail.summary()),
+                        waterfall(detail),
+                        RequestPathBuilder.build(detail),
+                        logsOf(traceId)));
     }
 
     private List<LogLine> logsOf(String traceId) {
@@ -77,26 +76,12 @@ public final class TraceQuery {
     }
 
     static List<WaterfallSpan> waterfall(TraceDetail detail) {
-        List<SpanRecord> spans = detail.spans();
-        Set<String> ids = new HashSet<>();
-        spans.forEach(span -> ids.add(span.spanId()));
-        Map<String, List<SpanRecord>> children = new HashMap<>();
-        List<SpanRecord> roots = new ArrayList<>();
-        for (SpanRecord span : spans) {
-            if (span.parentSpanId() == null || !ids.contains(span.parentSpanId())) {
-                roots.add(span);
-            } else {
-                children.computeIfAbsent(span.parentSpanId(), id -> new ArrayList<>())
-                        .add(span);
-            }
-        }
+        SpanTree tree = SpanTree.of(detail.spans());
         var traceStart = detail.summary().start();
         long total = Math.max(1, detail.summary().duration().toNanos());
-        List<WaterfallSpan> result = new ArrayList<>(spans.size());
-        Comparator<SpanRecord> byStart = Comparator.comparing(SpanRecord::start);
-        roots.sort(byStart);
-        for (SpanRecord root : roots) {
-            visit(root, 0, children, byStart, traceStart, total, result);
+        List<WaterfallSpan> result = new ArrayList<>(detail.spans().size());
+        for (SpanRecord root : tree.roots()) {
+            visit(root, 0, tree, traceStart, total, result);
         }
         return result;
     }
@@ -104,8 +89,7 @@ public final class TraceQuery {
     private static void visit(
             SpanRecord span,
             int depth,
-            Map<String, List<SpanRecord>> children,
-            Comparator<SpanRecord> byStart,
+            SpanTree tree,
             Instant traceStart,
             long totalNanos,
             List<WaterfallSpan> result) {
@@ -126,11 +110,8 @@ public final class TraceQuery {
                 span.errorType(),
                 span.errorMessage(),
                 span.attributes()));
-        List<SpanRecord> kids = children.getOrDefault(span.spanId(), List.of()).stream()
-                .sorted(byStart)
-                .toList();
-        for (SpanRecord child : kids) {
-            visit(child, depth + 1, children, byStart, traceStart, totalNanos, result);
+        for (SpanRecord child : tree.childrenOf(span)) {
+            visit(child, depth + 1, tree, traceStart, totalNanos, result);
         }
     }
 }

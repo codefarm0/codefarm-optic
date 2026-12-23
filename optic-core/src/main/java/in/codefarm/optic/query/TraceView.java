@@ -10,9 +10,10 @@ import org.jspecify.annotations.Nullable;
  *
  * @param summary trace summary
  * @param spans spans in tree order with waterfall geometry
+ * @param path the same spans as steps of the request
  * @param logs log records of this trace, oldest first
  */
-public record TraceView(TraceRow summary, List<WaterfallSpan> spans, List<LogLine> logs) {
+public record TraceView(TraceRow summary, List<WaterfallSpan> spans, RequestPath path, List<LogLine> logs) {
 
     public TraceView {
         spans = List.copyOf(spans);
@@ -23,11 +24,12 @@ public record TraceView(TraceRow summary, List<WaterfallSpan> spans, List<LogLin
         return spans.stream().filter(span -> span.spanId().equals(spanId)).findFirst();
     }
 
-    /** The span to show first: the requested one, else the deepest failed span, else the root. */
+    /** The span to show first: the requested one, else the deepest failed span, else the one the headline is about. */
     public WaterfallSpan selected(@Nullable String spanId) {
         return span(spanId)
                 .or(() ->
                         spans.stream().filter(WaterfallSpan::error).max(Comparator.comparingInt(WaterfallSpan::depth)))
+                .or(() -> span(path.headline().step().spanId()))
                 .orElse(spans.getFirst());
     }
 }

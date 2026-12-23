@@ -1,9 +1,11 @@
 package in.codefarm.optic.autoconfigure.ui;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import in.codefarm.optic.histogram.LatencyHistogram;
@@ -119,6 +121,31 @@ class OpticUiTest {
         }
 
         @Test
+        void missingTraceNamesBothCauses() throws Exception {
+            mvc.perform(get("/optic/traces/" + "ab".repeat(16)))
+                    .andExpect(status().isNotFound())
+                    .andExpect(content().string(containsString("never sampled")))
+                    .andExpect(content().string(containsString("removed to make room")))
+                    .andExpect(content().string(containsString("traceId=" + "ab".repeat(16))));
+        }
+
+        @Test
+        void traceSearchTrimsAndOpensTheTrace() throws Exception {
+            mvc.perform(get("/optic/traces").param("traceId", "  " + "AB".repeat(16) + " "))
+                    .andExpect(status().is3xxRedirection())
+                    .andExpect(redirectedUrl("/optic/traces/" + "ab".repeat(16) + "?range=15m"));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"abc", "zz", "https://evil.example/", "<script>"})
+        void traceSearchRejectsAnythingElse(String input) throws Exception {
+            mvc.perform(get("/optic/traces").param("traceId", input))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(containsString("Not a trace ID")))
+                    .andExpect(content().string(not(containsString("<script>"))));
+        }
+
+        @Test
         void configPageListsFeaturesAndSettings() throws Exception {
             mvc.perform(get("/optic/config"))
                     .andExpect(status().isOk())
@@ -228,9 +255,8 @@ class OpticUiTest {
             mvc.perform(get("/optic/traces"))
                     .andExpect(status().isOk())
                     .andExpect(content().string(containsString("http post /api/payments")));
-            mvc.perform(get("/optic/traces/aaaabbbbccccdddd"))
+            mvc.perform(get("/optic/traces/aaaabbbbccccdddd?view=waterfall"))
                     .andExpect(status().isOk())
-                    .andExpect(content().string(containsString("Span waterfall")))
                     .andExpect(content().string(containsString("PaymentClient.charge")))
                     .andExpect(content().string(containsString("PaymentTimeoutException")))
                     .andExpect(content().string(containsString("left:5.56%;width:88.89%")));

@@ -2,6 +2,7 @@ package in.codefarm.optic.autoconfigure;
 
 import in.codefarm.optic.api.OpticMetrics;
 import in.codefarm.optic.autoconfigure.logging.OpticLogbackInstaller;
+import in.codefarm.optic.collect.component.ComponentEligibility;
 import in.codefarm.optic.collect.http.HttpRecorder;
 import in.codefarm.optic.collect.trace.OpticSpanExporter;
 import in.codefarm.optic.instance.InstanceIdentity;
@@ -9,10 +10,12 @@ import in.codefarm.optic.query.ConfigEntry;
 import in.codefarm.optic.query.ConfigReport;
 import in.codefarm.optic.query.ConfigReportSource;
 import in.codefarm.optic.query.FeatureStatus;
+import in.codefarm.optic.query.SkippedComponent;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,6 +34,7 @@ public final class OpticStatusReporter implements ConfigReportSource, Applicatio
     private static final String REACTIVE_CONTEXT =
             "org.springframework.boot.web.context.reactive.ReactiveWebApplicationContext";
     private static final String LOGBACK = "ch.qos.logback.classic.LoggerContext";
+    private static final Set<String> NOT_IN_BANNER = Set.of("components", "ui", "store");
     private static final String UI_CONTROLLER = "opticOverviewController";
 
     private final OpticProperties properties;
@@ -45,7 +49,7 @@ public final class OpticStatusReporter implements ConfigReportSource, Applicatio
 
     @Override
     public ConfigReport report() {
-        return new ConfigReport(features(), properties());
+        return new ConfigReport(features(), properties(), skippedComponents());
     }
 
     @Override
@@ -57,18 +61,22 @@ public final class OpticStatusReporter implements ConfigReportSource, Applicatio
         features.stream()
                 .filter(feature -> !feature.active())
                 .forEach(feature -> log.info("Optic {} disabled: {}", feature.name(), feature.detail()));
+        int skipped = skippedComponents().size();
+        if (skipped > 0) {
+            log.info("Optic request paths leave out {} component classes; the Config page lists them", skipped);
+        }
         log.info(banner(features));
     }
 
     List<FeatureStatus> features() {
-        return List.of(http(), traces(), logs(), business(), ui(), store());
+        return List.of(http(), traces(), components(), logs(), business(), ui(), store());
     }
 
     String banner(List<FeatureStatus> features) {
         String active = features.stream()
                 .filter(FeatureStatus::active)
                 .map(FeatureStatus::name)
-                .filter(name -> !name.equals("ui") && !name.equals("store"))
+                .filter(name -> !NOT_IN_BANNER.contains(name))
                 .collect(Collectors.joining(", "));
         String collected = active.isEmpty() ? "no collectors" : active;
         String store = "store=" + properties.store().type().name().toLowerCase(Locale.ROOT);
@@ -99,6 +107,30 @@ public final class OpticStatusReporter implements ConfigReportSource, Applicatio
             return on("traces", "OpenTelemetry span exporter, sampling probability " + sampling);
         }
         return off("traces", "OpenTelemetry SDK is not on the classpath");
+    }
+
+    private FeatureStatus components() {
+        if (!properties.traces().components().enabled()) {
+            return off("components", "optic.traces.components.enabled=false");
+        }
+        ComponentEligibility eligibility =
+                context.getBeanProvider(ComponentEligibility.class).getIfAvailable();
+        if (eligibility != null && hasBean(OpticSpanExporter.class)) {
+            return on(
+                    "components",
+                    eligibility.traced() + " traced, " + eligibility.skipped().size() + " skipped");
+        }
+        return off("components", "needs traces and Micrometer Tracing");
+    }
+
+    private List<SkippedComponent> skippedComponents() {
+        ComponentEligibility eligibility =
+                context.getBeanProvider(ComponentEligibility.class).getIfAvailable();
+        return eligibility == null
+                ? List.of()
+                : eligibility.skipped().entrySet().stream()
+                        .map(entry -> new SkippedComponent(entry.getKey(), entry.getValue()))
+                        .toList();
     }
 
     private FeatureStatus logs() {
@@ -166,6 +198,17 @@ public final class OpticStatusReporter implements ConfigReportSource, Applicatio
         add(entries, "optic.traces.max-spans-per-trace", traces.maxSpansPerTrace());
         add(entries, "optic.traces.keep-errors", traces.keepErrors());
         add(entries, "optic.traces.keep-slowest", traces.keepSlowest());
+        add(
+                entries,
+                "optic.traces.response-header",
+                traces.responseHeader() == null ? "none" : traces.responseHeader());
+        OpticProperties.Components components = traces.components();
+        add(entries, "optic.traces.components.enabled", components.enabled());
+        add(
+                entries,
+                "optic.traces.components.packages",
+                components.packages().isEmpty() ? "application packages" : String.join(", ", components.packages()));
+        add(entries, "optic.traces.components.max-per-trace", components.maxPerTrace());
         OpticProperties.Logs logs = properties.logs();
         add(entries, "optic.logs.enabled", logs.enabled());
         add(entries, "optic.logs.min-level", logs.minLevel());

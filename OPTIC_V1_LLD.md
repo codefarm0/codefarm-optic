@@ -5,7 +5,8 @@
 
 > **Status:** v1 is implemented and released as `0.1.0` on Maven Central. Where the build differs from the original
 > plan, this document now describes what was built and points to the decision in `docs/DECISIONS.md` (D-nnn).
-> For a shorter as-built tour, see `docs/ARCHITECTURE.md`.
+> For a shorter as-built tour, see `docs/ARCHITECTURE.md`. The exception is §19 (request path, planned for 0.2.0), which
+> is only partly built.
 
 This document is the implementation spec for v1. It is written to be handed to Claude Code (or any engineer) as the single source of truth. Where something is not specified here, choose the simplest option that keeps the v2 extension points (shared stores, standalone server) intact, and leave a `// DECISION:` comment explaining the choice.
 
@@ -88,7 +89,7 @@ codefarm-optic/
 ├── optic-ui/                        controllers, Thymeleaf templates, static assets
 ├── optic-spring-boot-starter/       no code: `java-library` with `api` deps on core + autoconfigure + ui + required Boot starters
 ├── optic-sample-app/                demo app with orders/payments endpoints and load generator
-├── .github/workflows/              ci.yml (./gradlew build), release.yml (v* tag → Maven Central)
+├── .github/workflows/              ci.yml (./gradlew build), release.yml (v* tag → Maven Central), snapshot.yml (manual → snapshot repository)
 ├── LICENSE, CHANGELOG.md, README.md
 └── docs/
     ├── ARCHITECTURE.md              as-built architecture tour
@@ -330,6 +331,7 @@ public record LogPage(List<LogRecord> records, @Nullable Instant nextBefore) {}
 - `TraceEntry` holds up to `optic.traces.max-spans-per-trace` (default 200) spans plus a lazily computed `TraceSummary`.
 - Cap: `optic.traces.max-traces` (default 1000). Eviction: oldest first, **but** a separate reservoir keeps the most recent `optic.traces.keep-errors` (default 200) error traces and the `optic.traces.keep-slowest` (default 50) slowest traces of the retention window, so the interesting traces survive bursts.
 - Root detection: span with `parentSpanId == null` or whose parent is not in the trace.
+- The request root is kept at the span cap, and failed component spans don't fail a trace (§19.6).
 
 ### 7.3 InMemoryLogStore
 
@@ -357,7 +359,7 @@ record SpanSignal(SpanRecord span) implements Signal {}
 record LogSignal(LogRecord record) implements Signal {}
 ```
 
-- `SignalBuffer`: three bounded `ArrayBlockingQueue`s (http, span, log), capacities from properties (default 20,000 / 10,000 / 10,000). `offer()` only; on full, drop and increment a `LongAdder` dropped counter per signal type. Never blocks.
+- `SignalBuffer`: three bounded `ArrayBlockingQueue`s (http, span, log), capacities from properties (default 20,000 / 40,000 / 10,000). `offer()` only; on full, drop and increment a `LongAdder` dropped counter per signal type. Never blocks.
 - **HTTP aggregation happens before the store:** `SignalFlusher` drains `HttpSignal`s into an `HttpAggregator` keyed by `(EndpointKey, bucketStart)` with a `LatencyHistogram.Recorder`, then emits `HttpBucket`s for buckets that are complete or at flush time. (Partial buckets are written and merged by the store on the next flush; stores must merge same-start buckets.)
 - `SignalFlusher`: one daemon platform thread from a `ScheduledExecutorService`, period `optic.flush-interval` (default 2s). Each run: drain up to N per queue, aggregate, write batches to stores, sample business meters (§8.5), heartbeat the instance. Exceptions are caught per store, logged at WARN (rate-limited), and counted.
 - On shutdown (`OpticFlusherLifecycle.stop()`, a `SmartLifecycle`): run a final flush, then shut down.
@@ -555,7 +557,7 @@ optic:
     metrics: []            # list of rules, see §8.5
   buffer:
     http-capacity: 20000
-    span-capacity: 10000
+    span-capacity: 40000
     log-capacity: 10000
   store:
     type: memory           # only 'memory' in v1; enum ready for REDIS, JDBC
@@ -570,6 +572,7 @@ optic:
 
 - Validate in the records' compact constructors (`resolution` ≥ 1s, `retention` ≥ `resolution`, `path` starts with `/`, etc.), failing startup with a message naming the property (D-007).
 - Generate configuration metadata (`spring-boot-configuration-processor`) so IDEs autocomplete.
+- 0.2.0 adds `optic.traces.components.*` and `optic.traces.response-header` (§19.9).
 
 ### 12.2 Auto-configuration and conditions
 
@@ -605,6 +608,7 @@ Adds a **lowest-precedence** property source, so user settings always win:
   - traces: 1,000 traces × ~20 spans × ~600 B ≈ 12 MB
   - logs: 10,000 × ~600 B ≈ 6 MB
 - No `synchronized` on hot paths besides the aggregator inside the flusher thread.
+- Component spans (0.2.0) have their own time and memory budget (§19.10).
 
 ---
 
@@ -639,6 +643,8 @@ Adds a **lowest-precedence** property source, so user settings always win:
 | M10 | Instances + Config pages, security modes, redaction, startup banner | all §14 tests pass |
 | M11 | Docs: README (quick start in 3 steps), `CONFIGURATION.md`, `DECISIONS.md`; sample app load generator (`/demo/load?rps=20&errorRate=0.05`) | a new user can follow README to a working dashboard in < 5 minutes |
 
+M1–M11 are v1. 0.2.0 continues with M12–M19 in §19.13.
+
 ---
 
 ## 16. Sample app (`optic-sample-app`)
@@ -666,3 +672,303 @@ Adds a **lowest-precedence** property source, so user settings always win:
 - **Bucket**: a fixed time slot (default 10s) holding aggregated HTTP or business data.
 - **Signal**: a raw item produced by a collector (HTTP measurement, span, log line) before it is flushed.
 - **Business metric**: an application-defined meter tagged `optic.business=true`.
+
+---
+
+## 19. Request path — component spans (0.2.0)
+
+> **Status:** M12 (§19.6) and M13 (§19.3, §19.4, component properties of §19.9) are built, M14 was tried on the sample app (D-021), M15 (§19.5) is built (D-022), M16–M18 (§19.7, §19.8) are built (D-023), and M19 is done (D-024). A throwaway spike against Spring Boot 4.2.0 on JDK 25 confirmed the approach; its
+> results are in §19.11. Where this section changes a v1 rule, the v1 section links here.
+
+### 19.1 Goal and scope
+
+Open a trace and see every Spring component the request crossed, in call order, with timings and the step that failed:
+
+```
+http post /api/orders
+└─ OrderController.place
+   └─ OrderService.place
+      └─ ProductCatalog.find
+```
+
+v1 already has the rest: W3C trace ids, the waterfall and trace↔logs linking. Today only HTTP spans and `@Observed` methods appear in a trace; this section adds a span per call into an application bean.
+
+- **On by default**, switched off with `optic.traces.components.enabled=false`.
+- **Trace id format is unchanged:** W3C `traceparent`, 32 hex characters, as Boot produces it. B3 is accepted inbound. Optic never defines its own format.
+- **The promise is "every Spring component the request crossed", not "every method".** Calls that don't go through a Spring proxy are invisible: private methods, `this.method()`, static methods, objects created with `new`. Seeing them needs a Java agent, which Optic does not use.
+- **Accuracy:** order, nesting and failures are exact for traced components on the request thread. Capture adds roughly 1 µs per call (D-024), so timings are reliable from about 1 ms and overstate very fast methods.
+- **Non-goals for 0.2.0:** one view across several services (§19.8), SQL statements (the likely next feature), method arguments or return values, `@Bean`-declared classes without a stereotype, WebFlux, sampling profilers.
+
+### 19.2 Capture approach
+
+One Spring AOP `Advisor` with an interceptor that opens a child span through Micrometer's `Tracer`. The span then follows the normal route: batch span processor → `OpticSpanExporter` → `SignalBuffer` → `TraceStore`.
+
+| Alternative | Why not |
+|---|---|
+| An `Observation` per call | Creates a timer per method: extra meters and series in the host's registry |
+| A private path list outside OpenTelemetry | Loses nesting with HTTP and `@Observed` spans, and other tools can't see it |
+| Java agent (ByteBuddy) | Breaks the "no agent" promise |
+
+New and changed types:
+
+| Module | Type | Role |
+|---|---|---|
+| `optic-core` `collect.component` | `ComponentEligibility` (`ClassFilter`) | decides which bean classes are traced (§19.3), remembers skipped ones with a reason |
+| | `ComponentPointcut` | combines it with the method rules (§19.3) |
+| | `ComponentSpanInterceptor` (`MethodInterceptor`) | opens the span (§19.4) |
+| | `ComponentBudget` | per-trace span limit, carried in the OpenTelemetry `Context` |
+| `optic-core` `query` | `RequestPath`, `PathStep`, `FlowDiagram`, `SkippedComponent` | view records (§19.7) |
+| `optic-spring-boot` | `OpticComponentAutoConfiguration` | advisor and context propagation |
+| `optic-spring-boot` `http` | `OpticTraceIdHeaderFilter` | optional response header (§19.8) |
+
+`optic-core` gains `io.micrometer:micrometer-tracing` as an optional dependency (`compileOnly` + `testImplementation`); the starter already brings it at runtime.
+
+### 19.3 Which beans are traced
+
+A bean is a candidate when its class is inside the configured packages **and** either:
+- it carries `@Component` directly or as a meta-annotation (`@Controller`, `@RestController`, `@Service`, `@Repository`), or
+- it is a JDK proxy implementing an application interface (Spring Data repositories, declarative HTTP clients).
+
+Packages default to Boot's `AutoConfigurationPackages`.
+
+Proxying a bean that was not proxied before can break the host app, so a candidate is **skipped** when any rule below matches. The rules are checked against the user class and its superclasses, except for JDK proxies, which are already proxied.
+
+| Skip when the class | Without the rule |
+|---|---|
+| is `final` or a `record` | startup fails |
+| is `sealed` | startup fails |
+| is `private`, or has only private constructors | startup fails |
+| has any interface, while `spring.aop.proxy-target-class=false` or `spring.aop.auto=false` | startup fails if the bean is injected by its class |
+| has or inherits a non-private `final` instance method | the method runs on the proxy, whose fields are null: `NullPointerException` |
+| has a private method Spring calls itself (`@GetMapping`, `@EventListener`, `@Scheduled`, … — any annotation marked `@Reflective`) | startup fails, or the method runs on the proxy: `NullPointerException` |
+| inherits a package-private method from another package | the method runs on the proxy, like a `final` one |
+| has a `public` or package-private instance field | readers of the field see null |
+| is a servlet `Filter` or `Servlet` | `NullPointerException` during filter init |
+| is a `BeanPostProcessor`, `BeanFactoryPostProcessor`, `Advisor`, `Advice`, `AopInfrastructureBean` or `@Aspect` | infrastructure, created too early to proxy |
+| is `@Configuration` or `@ConfigurationProperties` | harmless, but only noise in a path |
+
+Skipping is never silent: each skipped class appears on the Config page with its reason (§19.7), and the startup INFO lines state only the count.
+
+Methods: `equals`, `hashCode`, `toString`, bridge methods and anything declared on `Object` are not traced. A method covered by `@Observed` (on the method or class) is not traced either while `management.observations.annotations.enabled=true`, because it already has a span.
+
+### 19.4 The interceptor
+
+```java
+public @Nullable Object invoke(MethodInvocation call) throws Throwable {
+    ComponentBudget budget = ComponentBudget.current();          // from the OpenTelemetry Context
+    if (budget == null) {
+        if (!Span.current().getSpanContext().isSampled()) {      // io.opentelemetry.api.trace.Span
+            return call.proceed();                               // no trace, or not sampled
+        }
+        // outermost component: open a budget for this trace, then record
+    }
+    if (!budget.tryAcquire()) {
+        return call.proceed();                                   // over the limit: counted, not recorded
+    }
+    // start span, put it in scope, proceed, record the failure, end span
+}
+```
+
+- **Name:** `OrderService.place` (simple class name + method). For JDK proxies use the application interface, so a repository reads `ItemRepository.findById`, not `SimpleJdbcRepository.findById`. Names are computed once per method and cached.
+- **Attributes:** `code.function.name` (OpenTelemetry semantic convention, fully qualified) and `optic.component` = `controller|service|repository|component`. `optic.component` is how the store and query layer recognise a component span.
+- **Never recorded:** arguments, return values, field values. Exception type and message are recorded, as for every v1 span.
+- **Budget on entry:** the limit is spent when a call starts, so callers are always recorded before their callees and the tree stays connected. The outermost component span ends last and carries `optic.components.dropped=<n>` when calls were left out.
+- **Never break the call:** a failure inside Optic's own code before or after `proceed()` is caught and counted. `proceed()` runs exactly once, and its exception is rethrown unchanged.
+- **`Tracer` is resolved lazily** through `ObjectProvider`, on the first sampled call, so the advisor never initialises tracing early.
+- **Budget before span:** open the budget's scope before creating the span. Micrometer spans restore the context they were created in, so a budget added afterwards is lost.
+- **Advisor order:** `Ordered.HIGHEST_PRECEDENCE + 100`, outside `@Transactional`, so a service span includes commit time.
+- The span measures the method call. For methods returning a future, that is the time to return it, not to complete it.
+
+`OpticComponentAutoConfiguration` declares the advisor as a `static` `@Bean` with `ROLE_INFRASTRUCTURE` and reads its settings through `Binder`, like `OpticBusinessAutoConfiguration`. Conditions: core + `optic.traces.enabled` + `optic.traces.components.enabled` + `Advisor` and Micrometer `Tracer` on the classpath.
+
+### 19.5 Threads
+
+| Work runs on | Result |
+|---|---|
+| the request thread | complete |
+| `@Async` / Boot's task executor | captured only with `spring.task.execution.propagate-context=true` (Boot's default is `false`) |
+| the app's own executors, `new Thread` | missing, unless the app propagates context itself |
+| `parallelStream()` | partial: only the share that runs on the calling thread |
+
+- Optic does **not** turn on `propagate-context`: it changes how the host's tasks run, so it is the user's choice. Document it in `docs/CONFIGURATION.md`.
+- With propagation on, async spans attach to the HTTP span instead of the calling component, because only the current `Observation` travels. Register Micrometer's `ObservationAwareSpanThreadLocalAccessor` in the `ContextRegistry` when no accessor with its key exists, and remove it when the context closes: the registry is shared by the whole JVM.
+- The budget travels with the calling component's span, so propagated work counts towards the same `max-per-trace` (D-022). Calls dropped after the outermost component has returned are in the `optic.components.dropped` metric, but not in its span attribute.
+
+### 19.6 Trace store changes
+
+1. **Keep the root.** Children end before their parents, so the HTTP span arrives last. In v1 a trace at `max-spans-per-trace` rejected it and lost its name and route. `TraceEntry` now lets a request root (`SERVER` or parentless) replace a stored leaf span at the cap, successful ones first. The cap stays a hard limit, so a trace id reused by many requests can't grow a trace without bound (D-019). The component budget (100) stays below the cap (200), which leaves room for other spans.
+2. **Handled exceptions are not failed requests.** In v1 any failed span made the whole trace an error. With component spans, an exception that the caller handles, or that becomes a 404, would mark the trace failed and fill the `keep-errors` reservoir. Failed spans that carry `optic.component` therefore **don't** affect the trace status; the root and all other spans count as before.
+3. **Bigger span buffer.** The default of `optic.buffer.span-capacity` is 40,000 instead of 10,000. With a 2s flush, 10,000 tops out near 5,000 spans/s; 40,000 allows about 20,000 spans/s.
+
+The store SPI does not change.
+
+### 19.7 Request path page
+
+The trace page shows one request in three views. The clickable reference is `docs/ui/request-path-mockup.html` (sample data); follow it for layout, wording and colours.
+
+| View | Question it answers | Link |
+|---|---|---|
+| **Flow** | Where did the request go? | `?view=flow` |
+| **Steps** | What called what, and how long did each take? | `?view=steps` |
+| **Waterfall** (v1) | When did each step run? | `?view=waterfall` |
+
+The views are plain links that work without JavaScript. Without `view`, wide screens show Flow and screens up to 800px show Steps, because the diagram has to scroll sideways there. The server renders both in that case and a media query shows one, so nothing depends on JavaScript or the user agent. Selecting a step in any view uses the existing span panel.
+
+#### Shared by all views
+
+`TraceQuery.detail` also returns a `RequestPath`: the same spans as a tree of `PathStep`s, siblings ordered by start time.
+
+- **Steps:** every span of the trace. `@Observed` spans and HTTP client calls are ordinary steps.
+- **Service:** every `PathStep` carries the application name from its span's `InstanceId`. Steps shows it only when a trace holds more than one application, which cannot happen before a shared store exists.
+- **Own time:** the step's duration minus the time covered by its children. Overlapping children count once; never below zero.
+- **Repeats collapse:** siblings with the same name become one step with a count and total time (`ItemRepository.findById ×50`), and their children are grouped the same way. This is what makes N+1 calls visible. The panel shows calls, average and slowest. Failed steps are never collapsed.
+- **Failure origin:** a failed step without a failed child is marked "Failed here"; failed steps above it are "Passed on". A failed step whose parent succeeded is "Handled by caller".
+- **Summary sentence:** one line above the view. The first rule that applies wins: the request failed (which step, which exception); a failure was handled; one step repeated and took the most time; otherwise the step with the most own time.
+- **Incomplete paths say so:** if `optic.components.dropped` is present, show "n more calls were not recorded" and that their time counts towards the caller's own time.
+
+#### Network calls
+
+A step whose span kind is `CLIENT` is a network call and looks different from internal steps in every view.
+
+- **Target:** the host from `client.name` (set by Spring's HTTP clients), else `server.address`, else the span name.
+- **Look:** a new colour token `--network: #8a2fb5`, always with a second cue: a "Network call" label in Steps, a striped bar in Waterfall, a dashed line in Flow. A failed call uses the warning colour and keeps the second cue.
+- **Time split:** a bar under the summary shows "Inside `<app>`" and "Waiting for other services". Waiting is the time covered by `CLIENT` spans, with parallel calls counted once; inside is the rest. It includes the other service's own work, so don't label it as network time.
+- **Limits to document:** database calls have no span, so their time counts as inside the app until SQL capture exists. HTTP clients not built from Boot's `RestClient.Builder` are not seen at all.
+
+#### Steps
+
+A nested list with connector lines: name, component type as plain text, share of the request as a bar, own time, total. On phones the bar and total are left out; the panel has them. Branches don't expand or collapse: repeats are already grouped.
+
+#### Flow
+
+A left-to-right diagram of the same steps.
+
+- **Boxes:** one per service, named after the application, with its component steps inside. The `SERVER` span is the box itself, not a step in it. A `CLIENT` span is the dashed line leaving the box, labelled with its name and duration.
+- **Other services:** a box to the right. Without spans from that service it has a dashed border, the host name, and "No details inside" or "Call failed". With a shared store it shows that service's own components.
+- **Start and End** both sit left of the first box, because the response returns the way the request came in. End shows the status code and total time.
+- **Order** reads top to bottom among the calls of one component.
+- **Layout** is computed in the query layer, like the waterfall: `FlowDiagram` holds positioned boxes, steps and lines, and the template writes HTML plus one SVG. The finished diagram is complete without JavaScript.
+- **Large requests:** above 30 steps after grouping, draw only the branches that hold the slowest step and any failed step. Each omitted group becomes one "+n more" box, and a "Show all" link (`?view=flow&all=true`) draws everything.
+
+**Animation** (`optic.js`, no library): a dot follows the calls in order while a caption describes each one. Steps not reached yet are dimmed. On a failure the dot turns to the warning colour and travels back until a caller handles the error, or to End.
+
+- Plays once when the view opens, with Pause and Replay. Selecting a step does not interrupt it.
+- It shows order, not real speed: internal calls take about 0.5s and network calls about 1s.
+- With `prefers-reduced-motion: reduce` nothing plays on its own and the finished diagram is shown.
+- The caption is not a live region, which would flood screen readers. Steps is the text equivalent of the diagram.
+
+#### Skipped components
+
+The Config page gains a `components` feature row (`38 traced, 3 skipped`) and a table of skipped classes with reasons, through `ConfigReport`.
+
+### 19.8 Finding a trace by id
+
+- **Search box** on the Traces page: `GET /optic/traces?traceId=…` trims and lowercases the value, then redirects to `/optic/traces/{traceId}`. Anything other than 32 hex characters shows "Not a trace id" next to the field.
+- **Response header**, off by default: `optic.traces.response-header=X-Trace-Id` adds the trace id to every response, so a caller can report it. The filter runs inside Spring's server observation filter and sets the header before the chain, since the response may be committed afterwards.
+- **`trace-missing.html`** must name both causes: the trace was evicted, or the request was never sampled. With sampling below 100%, most ids found in logs have no stored trace.
+
+**Requests from other services.** The trace id already crosses services, because Boot reads and writes `traceparent`:
+
+| Case | Behaviour |
+|---|---|
+| A request arrives with a `traceparent` | Optic keeps that trace id; the HTTP span keeps the caller's span id as its parent (confirmed for the id in the spike) |
+| This app calls another service | The id is sent when the client is built from Boot's injected `RestClient.Builder`; a plain `RestClient.create()` sends nothing |
+| One path across A → B → C | Not in 0.2.0: each app stores only its own spans. It needs the shared store (§17); the records already hold what it takes |
+| The caller did not sample the request | Nothing is stored here either: Boot's default sampler follows the caller's decision |
+
+- Never reject or replace an incoming id, and never treat a remote parent as a missing span: the HTTP span is simply the local root.
+- Clocks differ between hosts, so a cross-service view must nest steps by parent id, never by timestamp.
+- Document for public endpoints: outside callers can choose trace ids and force sampling, so strip `traceparent` at the gateway.
+
+### 19.9 Configuration
+
+```yaml
+optic:
+  traces:
+    components:
+      enabled: true
+      packages: []           # default: the application's auto-configuration packages
+      max-per-trace: 100     # 1 or more; capped below max-spans-per-trace (D-020)
+    response-header:         # unset = no header, e.g. X-Trace-Id
+  buffer:
+    span-capacity: 40000     # was 10000
+```
+
+New self-metrics, tagged `optic.internal=true`: `optic.components.dropped`, the calls left out by the per-trace limit, and `optic.components.failures`, the calls Optic could not record because of an error.
+
+**Other backends:** component spans are ordinary spans, so a configured OTLP exporter sends them too, which can raise a vendor bill. There is no "Optic only" switch: hiding them from OTLP would leave its traces with missing parents. Document it next to the on/off property.
+
+### 19.10 Performance and memory
+
+Component spans cannot meet the 2 µs per-request target in §13. That target still holds for the HTTP recorder; this feature has its own:
+
+| Case | Budget |
+|---|---|
+| Sampled call, tight loop | ≤ 2 µs mean |
+| Unsampled or untraced call | ≤ 0.5 µs mean |
+| Request with 20 component calls | ≤ 100 µs added at p50 |
+
+All three are met: 0.32 µs, 0.04 µs and 20 µs (D-024).
+
+Memory at ~600 B per span (an upper estimate; component spans measured 310–350 B), with default caps (1,250 retained traces):
+
+| Traces | Memory |
+|---|---|
+| ~25 spans each | ≈ 19 MB |
+| every trace at the component limit (~100 spans) | ≈ 76 MB |
+| every trace at `max-spans-per-trace` (200) | ≈ 150 MB |
+| span buffer completely full (40,000) | ≈ 24 MB, transient |
+
+The "about 65 MB" worst case in §13 assumes ~20 spans per trace. Update the formulas in `docs/CONFIGURATION.md` with this feature, and recommend lower sampling or `max-traces` for small heaps.
+
+### 19.11 Evidence from the spike
+
+| Question | Result |
+|---|---|
+| Is proxying safe? | 18 bean shapes: without rules, 6 failed at startup and 4 at runtime. With the rules in §19.3, all 18 worked. |
+| Is the tree right? | Yes for nested calls, failures and a Spring Data repository. |
+| What happens to a 300-call request? | v1 kept 200 leaf spans and lost the root and route. With a budget of 100: 101 connected spans. |
+| Cost per call | ≈ 0.7 µs sampled, ≈ 0.2 µs unsampled (tight loop) |
+| Cost per request, 20 component calls | p50 34–76 µs, p99 130–315 µs |
+| 500 req/s × 21 spans | 10,000-span buffer dropped 52%; 40,000 dropped none |
+
+Timings come from a busy laptop (Apple M4 Pro, load average ≈ 10), so treat them as orders of magnitude.
+
+**Specified here but not tried in the spike:** the trace status rule (§19.6), the `@Observed` exclusion, the response header, declarative HTTP clients, and reading the sampled flag from OpenTelemetry's current span. **Not tested at all:** Kotlin, devtools, native image, startup time, a large real application (the last two are covered by M14).
+
+### 19.12 Testing
+
+| Layer | Tests |
+|---|---|
+| `collect.component` | every row of the §19.3 table, one test per bean shape; budget spent callers-first; `proceed()` called once when Optic's code fails; exception rethrown unchanged; no arguments in attributes |
+| `store.memory` | root accepted at the cap; a failed component span leaves the trace status alone |
+| `query` | service name per step, with spans from two applications in one trace; own time with overlapping children; grouping of repeats; failure origin, passed on, handled; each summary rule; time split with parallel network calls; flow layout has no overlapping boxes, and over 30 steps keeps the slowest and failed branches |
+| auto-config | on/off, missing `Tracer`, missing AOP, custom packages, `proxy-target-class=false`, circular references, accessor removed on close |
+| UI | all three views with normal, failed, handled, repeated and truncated traces, and with a network call; no `view` renders Flow and Steps; trace id search with valid, unknown and malformed ids |
+| end-to-end | sample app: `POST /api/orders` yields controller → service → catalog in order, and `OrderService.place` appears once |
+
+### 19.13 Milestones
+
+| # | Milestone | Done when |
+|---|---|---|
+| M12 | Trace store and buffer changes (§19.6) | a trace over the cap keeps its root and route |
+| M13 | Capture: eligibility, interceptor, budget, properties, auto-config | the sample app's order request shows the path in the existing waterfall |
+| M14 | **Trial on a real application, before any UI work** | coverage, startup time and overhead recorded in `docs/DECISIONS.md`, and the go-ahead below given |
+| M15 | Async propagation (§19.5) | an `@Async` call nests under its caller when `propagate-context=true` |
+| M16 | Steps view, network calls and time split, skipped components on the Config page | a failed network call is identifiable in Steps and Waterfall without relying on colour |
+| M17 | Flow view with animation | matches the mockup for every sample request; complete without JavaScript and with reduced motion |
+| M18 | Trace id search, response header, clearer missing-trace page | an id copied from a response header opens its trace |
+| M19 | Docs and a benchmark rerun on an idle machine | results recorded in `docs/DECISIONS.md`; budgets in §19.10 met or revised |
+
+**M14 decides whether the rest is built as designed.** For a handful of typical requests, compare the captured path with the code and record: components missing and why (skipped, no stereotype, self-invocation), startup time with the feature on and off, and added latency. If important components are missing, change the rules in §19.3 first, for example by including `@Bean`-declared classes.
+
+The benchmark is a manual run; don't add JMH to the build.
+
+### 19.14 To verify while building
+
+1. ~~The cost of a failing call through several components.~~ Checked in M13: about 7–12 µs per layer, so every layer records the full exception.
+2. ~~Whether Boot 4.2 registers a span `ThreadLocalAccessor` in some setups, so Optic never adds a second one.~~ Checked in M15: Boot 4.2.0 registers none; Optic still backs off when one exists (D-022).
+3. ~~The order of Boot's server observation filter, for the response header filter.~~ Checked in M18: `HIGHEST_PRECEDENCE + 1`; Optic's filter uses `HIGHEST_PRECEDENCE + 2`.
+4. ~~That Boot's default sampler follows the caller's decision, with a `traceparent` ending in `-00`.~~ Checked in M18: nothing is stored, and the caller's id is still returned.
+5. That `client.name` reaches the stored span for `RestClient`, `WebClient` and declarative HTTP clients. Checked in M16 for `RestClient`, successful and refused; the other two are open.
+6. That startup time stays acceptable with several hundred newly proxied beans (M14).

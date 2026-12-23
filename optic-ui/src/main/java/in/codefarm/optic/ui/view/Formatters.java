@@ -1,5 +1,6 @@
 package in.codefarm.optic.ui.view;
 
+import in.codefarm.optic.query.PathStep;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -134,6 +135,19 @@ public final class Formatters {
             path.append(String.format(LOCALE, " L%d %.1f", SPARK_WIDTH, SPARK_BOTTOM - (max > 0 ? 24.0 : 0.0)));
         }
         return path.toString();
+    }
+
+    /**
+     * Tags that follow a step in the nested list of steps. Steps come as a flat list in call order, because Thymeleaf
+     * allows only 100 nested fragments and a request path can be deeper.
+     */
+    public String afterStep(List<PathStep> steps, PathStep step) {
+        if (!step.children().isEmpty()) {
+            return "<ol>";
+        }
+        int next = step.index() + 1;
+        int nextDepth = next < steps.size() ? steps.get(next).depth() : 0;
+        return "</li>" + "</ol></li>".repeat(step.depth() - nextDepth);
     }
 
     /** CSS width for a bar, e.g. {@code width:52.0%}; never less than 1% for non-zero values. */

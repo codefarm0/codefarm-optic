@@ -11,7 +11,7 @@ nothing. Your IDE autocompletes these properties from the generated configuratio
 |---|---|---|
 | `optic.buffer.http-capacity` | `20000` | Maximum buffered HTTP measurements between flushes. |
 | `optic.buffer.log-capacity` | `10000` | Maximum buffered log events between flushes. |
-| `optic.buffer.span-capacity` | `10000` | Maximum buffered spans between flushes. |
+| `optic.buffer.span-capacity` | `40000` | Maximum buffered spans between flushes. |
 | `optic.business.enabled` | `true` | Whether business metrics are collected. |
 | `optic.business.max-tag-values` | `50` | Maximum distinct values per tag per metric; further values become "other". |
 | `optic.business.metrics` |  | Config-driven business metric rules. |
@@ -30,11 +30,15 @@ nothing. Your IDE autocompletes these properties from the generated configuratio
 | `optic.metrics.retention` | `1h` | How long buckets are kept; at least the resolution. |
 | `optic.redact.attribute-patterns` | `(?i).*(password|secret|token|authorization|cookie).*` | Regular expression; span attributes whose key matches are replaced with "***". |
 | `optic.store.type` | `MEMORY` | Store implementation. |
+| `optic.traces.components.enabled` | `true` | Whether calls to application components are recorded as spans. |
+| `optic.traces.components.max-per-trace` | `100` | Maximum number of component spans recorded per trace; kept below max-spans-per-trace. |
+| `optic.traces.components.packages` |  | Comma-separated list of packages whose components are recorded; the application's own packages when empty. |
 | `optic.traces.enabled` | `true` | Whether finished spans are captured. |
 | `optic.traces.keep-errors` | `200` | Number of most recent error traces kept in addition to recent traces. |
 | `optic.traces.keep-slowest` | `50` | Number of slowest traces kept in addition to recent traces. |
 | `optic.traces.max-spans-per-trace` | `200` | Maximum number of spans kept per trace. |
 | `optic.traces.max-traces` | `1000` | Maximum number of recent traces kept. |
+| `optic.traces.response-header` |  | Response header that carries the trace id, for example "X-Trace-Id"; no header when unset. |
 | `optic.ui.access` | `LOCALHOST` | Who may open the UI. |
 | `optic.ui.enabled` | `true` | Whether the UI is served. |
 | `optic.ui.path` | `/optic` | Base path of the UI; must start with "/". |
@@ -96,6 +100,47 @@ opticMetrics.counter("signups.completed", "plan", plan).increment();
 opticMetrics.gauge("cart.open", carts, Carts::openCount);
 ```
 
+### Request path (component spans)
+
+Each trace shows the Spring components the request went through (`@Controller`, `@Service`, `@Repository`,
+`@Component` and Spring Data repositories), as one span per call. Method arguments and return values are never recorded.
+
+```yaml
+optic:
+  traces:
+    components:
+      packages: com.shop, com.billing   # default: the package of your @SpringBootApplication class
+```
+
+- Calls that don't pass through a Spring proxy are not visible: private and static methods, `this.method()`, and
+  objects created with `new`.
+- Classes that can't be proxied safely are skipped, for example `final` classes, records, and classes with `final`
+  methods or non-private fields.
+- Work on other threads is recorded only when the application propagates its context. For `@Async` methods and Boot's
+  task executor, set `spring.task.execution.propagate-context=true`: they then appear under the component that started
+  them. Optic leaves this off because it changes how your tasks run. Your own executors need a
+  `ContextPropagatingTaskDecorator` or similar.
+- Component spans are ordinary spans, so a configured OTLP exporter sends them too, which can raise the bill of a
+  tracing vendor. Set `optic.traces.components.enabled=false` to switch them off.
+- The cost is about 1 µs per component call on a request thread: 20 µs for a request with 20 calls. An exception costs
+  about 10 µs for each component it passes through.
+- The Config page lists the skipped classes with the reason.
+- HTTP client calls are shown as network calls when the client is built from Boot's `RestClient.Builder`; a plain
+  `RestClient.create()` is not seen. Database calls have no span, so their time counts as time inside your application.
+
+### Finding a trace by its ID
+
+Paste a trace ID from a log line into "Open a trace by ID" on the Traces page. To give callers the ID, name a header:
+
+```yaml
+optic:
+  traces:
+    response-header: X-Trace-Id   # on every traced response, errors included
+```
+
+Optic keeps the trace ID of an incoming `traceparent` header and follows its sampling decision. On public endpoints,
+strip `traceparent` at the gateway: otherwise outside callers can choose trace IDs and force sampling.
+
 ### Turning features off
 
 ```yaml
@@ -132,14 +177,15 @@ Optic never records request bodies, headers, cookies or query strings. Span attr
 ## Memory budget
 
 All stores are bounded. Typical applications (up to ~50 endpoints) use about **15–25 MB**; with every default cap
-full the worst case is about **65 MB**.
+full the worst case is about **65 MB** at ~20 spans per trace. Requests that cross many components store more spans:
+if every trace reaches the 100-component limit, the total is about **130 MB**. On small heaps lower `optic.traces.max-traces`, `optic.traces.components.max-per-trace` or the sampling probability.
 
 | Store | Formula | Defaults |
 |---|---|---|
 | Metrics | `series × (retention / resolution) × ~250 B` | 500 series × 360 slots × 250 B ≈ **45 MB** when the series cap is full; a 30-endpoint app ≈ **3 MB** |
-| Traces | `(max-traces + keep-errors + keep-slowest) × spans per trace × ~600 B` | ~1,000 traces × ~20 spans × 600 B ≈ **12 MB** |
+| Traces | `(max-traces + keep-errors + keep-slowest) × spans per trace × ~600 B` | ~1,000 traces × ~20 spans × 600 B ≈ **12 MB**; ≈ **76 MB** if every trace reaches the 100-component limit (component spans are smaller, about 350 B, so this is an upper estimate) |
 | Logs | `buffer-size × ~600 B` | 10,000 × 600 B ≈ **6 MB** |
-| Buffers | `capacity × ~150 B` while waiting for the next flush (normally almost empty) | < 1 MB in steady state |
+| Buffers | `capacity × ~150 B` while waiting for the next flush (normally almost empty) | < 1 MB in steady state; a completely full span buffer briefly holds 40,000 × ~600 B ≈ **24 MB** |
 
 When a cap is reached Optic drops new data and counts it instead of growing: watch `optic.buffer.dropped`,
 `optic.store.series.dropped` and `optic.store.spans.dropped` (all tagged `optic.internal=true`).
@@ -154,5 +200,7 @@ When a cap is reached Optic drops new data and counts it instead of growing: wat
 | `optic.store.write.failures{store}` | Failed store writes (data dropped, application unaffected). |
 | `optic.store.series` / `optic.store.series.dropped` | Metric series stored / rejected by `optic.metrics.max-series`. |
 | `optic.store.traces` / `optic.store.spans.dropped` | Traces kept / spans dropped by `optic.traces.max-spans-per-trace`. |
+| `optic.components.dropped` | Component calls not recorded because the trace reached `optic.traces.components.max-per-trace`. |
+| `optic.components.failures` | Component calls not recorded because of an error (application unaffected). |
 | `optic.store.logs` | Log records kept. |
 | `optic.business.eval.failures{metric}` | SpEL evaluation failures in config-driven business metrics. |

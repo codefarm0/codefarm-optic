@@ -99,6 +99,30 @@ public record UiContext(
         return href("/traces/" + encode(traceId));
     }
 
+    /** Link to one view of a trace with a span selected; blank or missing values are left out. */
+    public String traceHref(String traceId, @Nullable String view, @Nullable String spanId) {
+        return spanHref("/traces/" + encode(traceId), null, view, spanId);
+    }
+
+    /** Link to the panel of one span. */
+    public String spanFragmentHref(String traceId, String view, String spanId) {
+        return spanHref("/fragments/span", traceId, view, spanId);
+    }
+
+    private String spanHref(String page, @Nullable String traceId, @Nullable String view, @Nullable String spanId) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        if (traceId != null) {
+            params.put("traceId", traceId);
+        }
+        if (view != null) {
+            params.put("view", view);
+        }
+        if (spanId != null) {
+            params.put(traceId == null ? "span" : "spanId", spanId);
+        }
+        return href(page, params);
+    }
+
     public String seriesHref(String metric) {
         return href("/api/series", "metric", metric);
     }

@@ -168,7 +168,185 @@
     });
   }
 
+  /* ---------- Flow view: a dot follows the request; the server renders the finished diagram and the moves ---------- */
+
+  var INTERNAL_CALL_MS = 480;
+  var INTERNAL_RETURN_MS = 240;
+  var NETWORK_CALL_MS = 1000;
+  var NETWORK_RETURN_MS = 600;
+  var EDGE_MS = 600;
+  var MIN_FLOW_SCALE = 0.82;
+
+  function readHops(flow) {
+    var items = Array.prototype.slice.call(flow.querySelectorAll(".flow-hops li"));
+    return items.map(function (item, i) {
+      var id = item.getAttribute("data-wire");
+      var node = item.getAttribute("data-node");
+      var back = item.getAttribute("data-back") === "true";
+      var network = item.getAttribute("data-network") === "true";
+      var last = i === items.length - 1;
+      var ms = back ? INTERNAL_RETURN_MS : INTERNAL_CALL_MS;
+      if (network) {
+        ms = back ? NETWORK_RETURN_MS : NETWORK_CALL_MS;
+      } else if (i === 0 || last) {
+        ms = EDGE_MS;
+      }
+      return {
+        wire: flow.querySelector('path[data-id="' + id + '"]'),
+        label: flow.querySelector('[data-label="' + id + '"]'),
+        target: last ? flow.querySelector('[data-id="end"]') : node && flow.querySelector('.node[data-id="' + node + '"]'),
+        back: back,
+        network: network,
+        failed: item.getAttribute("data-failed") === "true",
+        caption: item.textContent,
+        ms: ms
+      };
+    });
+  }
+
+  function initFlow(view) {
+    var flow = view.querySelector(".flow");
+    var bar = view.querySelector(".flow-bar");
+    var replay = view.querySelector("[data-flow-replay]");
+    var pause = view.querySelector("[data-flow-pause]");
+    var caption = view.querySelector(".flow-caption");
+    var dot = view.querySelector(".dot");
+    var hops = readHops(flow);
+    var width = Number(flow.getAttribute("data-width"));
+    var height = Number(flow.getAttribute("data-height"));
+    var frame = 0;
+    var index = 0;
+    var progress = 0;
+    var previous = 0;
+
+    function fit() {
+      var room = flow.parentElement.clientWidth - 16;
+      if (room <= 0) {
+        return;
+      }
+      var scale = Math.min(1, Math.max(MIN_FLOW_SCALE, room / width));
+      flow.style.transform = "scale(" + scale + ")";
+      flow.style.marginRight = -(1 - scale) * width + "px";
+      flow.style.marginBottom = -(1 - scale) * height + "px";
+    }
+
+    function highlight(element) {
+      flow.querySelectorAll(".now").forEach(function (el) {
+        el.classList.remove("now");
+      });
+      if (element) {
+        element.classList.add("lit", "now");
+      }
+    }
+
+    function stop() {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+
+    function finish() {
+      stop();
+      flow.classList.remove("playing");
+      highlight(null);
+      pause.hidden = true;
+    }
+
+    function begin() {
+      stop();
+      index = 0;
+      progress = 0;
+      previous = 0;
+      flow.querySelectorAll(".lit").forEach(function (el) {
+        el.classList.remove("lit");
+      });
+      highlight(null);
+      flow.classList.add("playing");
+      pause.hidden = false;
+      pause.textContent = "Pause";
+      frame = requestAnimationFrame(tick);
+    }
+
+    function enter(hop) {
+      if (hop.caption) {
+        caption.textContent = hop.caption;
+      }
+      hop.wire.classList.add("lit");
+      if (hop.label) {
+        hop.label.classList.add("lit");
+      }
+      dot.setAttribute("class", "dot" + (hop.failed ? " err" : hop.network ? " network" : ""));
+    }
+
+    function tick(time) {
+      if (!document.body.contains(flow)) {
+        return;
+      }
+      var hop = hops[index];
+      if (progress === 0) {
+        enter(hop);
+      }
+      // A step of at most 60 ms: a background tab must not jump ahead when it becomes visible again.
+      progress = Math.min(1, progress + (previous ? Math.min(time - previous, 60) : 16) / hop.ms);
+      previous = time;
+      var eased = progress < 0.5 ? 2 * progress * progress : 1 - Math.pow(2 - 2 * progress, 2) / 2;
+      var point = hop.wire.getPointAtLength(hop.wire.getTotalLength() * (hop.back ? 1 - eased : eased));
+      dot.setAttribute("cx", point.x);
+      dot.setAttribute("cy", point.y);
+      if (progress === 1) {
+        highlight(hop.target);
+        index += 1;
+        progress = 0;
+        if (index === hops.length) {
+          finish();
+          return;
+        }
+      }
+      frame = requestAnimationFrame(tick);
+    }
+
+    pause.addEventListener("click", function () {
+      if (frame) {
+        stop();
+        pause.textContent = "Continue";
+      } else {
+        previous = 0;
+        pause.textContent = "Pause";
+        frame = requestAnimationFrame(tick);
+      }
+    });
+    replay.addEventListener("click", begin);
+    bar.hidden = false;
+    fit();
+    window.addEventListener("resize", fit);
+
+    var visible = flow.offsetParent !== null;
+    if (visible && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      begin();
+    } else {
+      caption.textContent = "Calls of one step read from top to bottom. Select a step for details.";
+    }
+  }
+
+  function initFlows(root) {
+    root.querySelectorAll(".flow-view").forEach(function (view) {
+      if (!view._opticInit) {
+        view._opticInit = true;
+        initFlow(view);
+      }
+    });
+  }
+
+  /* CSS chooses the view when the URL names none; assistive technology needs to hear which one it was. */
+  function markDefaultView(root) {
+    root.querySelectorAll(".segmented.auto").forEach(function (views) {
+      var narrow = window.matchMedia("(max-width: 800px)").matches;
+      views.querySelector(narrow ? ".narrow-default" : ".wide-default").setAttribute("aria-current", "true");
+    });
+  }
+
   function init(root) {
+    initFlows(root);
+    markDefaultView(root);
     initCharts(root);
     initPauseButtons(root);
   }
@@ -191,10 +369,11 @@
         }, 1500);
       });
     }
-    var span = event.target.closest && event.target.closest(".span-row");
+    var span = event.target.closest && event.target.closest("[data-span]");
     if (span) {
-      span.parentElement.querySelectorAll(".span-row").forEach(function (row) {
-        row.setAttribute("aria-pressed", String(row === span));
+      var selected = span.getAttribute("data-span");
+      span.closest(".request-path").querySelectorAll("[data-span]").forEach(function (el) {
+        el.setAttribute("aria-pressed", String(el.getAttribute("data-span") === selected));
       });
     }
   });

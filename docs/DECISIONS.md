@@ -2,6 +2,105 @@
 
 Deviations from `OPTIC_V1_LLD.md` and choices the spec left open. Newest first.
 
+## D-024 · Final benchmark of the request path (M19)
+
+Apple M4 Pro (12 cores), Java 26, Spring Boot 4.2.0. **The machine was not idle** as LLD §19.13 asks: other programs
+used about 15% of the CPU (load average 7–10). "Off" and "on" rounds therefore alternated against the same background.
+Every budget in LLD §19.10 is met with enough margin that an idle machine would not change the outcome.
+
+| Case | Budget | Measured |
+|---|---|---|
+| Sampled call, tight loop | ≤ 2 µs mean | 0.32 µs |
+| Unsampled call, tight loop | ≤ 0.5 µs mean | 0.04 µs |
+| Request with 20 component calls, 500 req/s | ≤ 100 µs added at p50 | 20 µs (17–24 across 8 rounds); p99 +40 µs |
+| Same request, one connection flat out | same | 16 µs (12–28 across 10 rounds); p99 +28 µs |
+
+- **Failures** cost 7–12 µs for each component they pass through when sampled, 1.2 µs when not. No budget was set.
+- **Dropped spans:** none at 500 req/s with 21 spans each (10,500 spans/s). Flat out, about 15,000 req/s, the buffer
+  drops spans as designed, so that row includes less storing work than a real load would.
+- **Memory:** 310–350 B of live heap per component span (two runs, about 21,000 extra spans each). The formulas keep
+  ~600 B, because HTTP and failed spans carry more attributes and messages.
+- **Method:** tight loop: 3 JVM runs, 10 measured rounds of 100,000 iterations after warm-up, no span export. Requests: two
+  JVMs that differ only in `optic.traces.components.enabled`, 12,000 (paced) and 30,000 (flat out) requests each.
+
+**Not covered:** concurrent connections, and a large real application (see D-021).
+
+## D-023 · Request path page: choices the spec left open (M16–M18)
+
+- **One more summary rule.** An exception that became an error response (for example a 404 from `@ExceptionHandler`)
+  gets its own sentence, between "failed" and "handled".
+- **The time split** is shown only when the trace has network calls.
+- **Flow draws a `SERVER` span as a step** when it makes network calls itself or has no steps; otherwise its box would
+  be empty. Local steps inside a network call are drawn next to it.
+- **Each run of omitted neighbours** becomes one "+n more" box, so the order of calls stays readable.
+- **Repeats are merged only for the same host,** otherwise calls to two services would look like one.
+- **Steps is rendered from a flat list with depths,** not a recursive fragment: Thymeleaf allows 100 nested fragments,
+  and a path can be deeper. Indentation stops after ten levels.
+- **The header filter is configured with tracing,** not with HTTP metrics, so it works when metrics are off.
+- **A handled failure of a network call still marks the trace "Error"** in lists and the title, as in v1 (LLD §19.6 exempts only
+  component spans), while the summary says that the request succeeded.
+
+**Still unproven:** `WebClient` and declarative HTTP clients.
+
+## D-022 · Async work shares the component limit of its trace (M15)
+
+- **The budget crosses threads**, unlike LLD §19.5 first said. A Micrometer span restores the OpenTelemetry context it
+  was created in, and that context holds the budget. One limit per trace is also the better behaviour, so it stays.
+  Calls dropped after the outermost component has returned are counted in the `optic.components.dropped` metric, but
+  can no longer be added to that component's span.
+- **Boot 4.2.0 registers no span `ThreadLocalAccessor`**, only Micrometer's `Observation` accessor is loaded
+  (LLD §19.14, item 2). Optic adds one, and backs off when one with the same key exists.
+- **Two Optic applications in one JVM** (for example cached test contexts) share the first one's accessor. When that
+  application closes, async work in the other attaches to the HTTP span again until it restarts. Accepted: avoiding it
+  needs static reference counting.
+
+## D-021 · Request path trial ran on the sample app (M14)
+
+LLD §19.13 asks for a real application. The project owner chose `optic-sample-app` instead, so the trial confirms
+correctness and cost, but not coverage of a large codebase.
+
+**Coverage:** nine requests (success, 400, 404, 500, 504, demo endpoints) were compared with the code. Every component
+call appeared once, in order, with the right failure. All 10 components that a request can reach were traced;
+only the `@SpringBootApplication` class was skipped (`@Configuration`). No change to the rules in LLD §19.3.
+
+| Measurement | Off | On |
+|---|---|---|
+| Startup, sample app (median of 8) | 1.77 s | 1.71 s (no measurable difference) |
+| Startup, plus 300 generated services (median of 8) | 2.05 s | 2.51 s (≈ 1.5 ms per bean) |
+| `POST /api/orders`, p50 / p99 | 78 / 165 µs | 80 / 188 µs |
+| `GET /api/products`, p50 / p99 | 59 / 116 µs | 62 / 140 µs |
+
+Latency: 12 alternating rounds of 3,000 requests, one connection, every request sampled, Apple M4 Pro, load average
+about 5. Each of these requests records only two component spans.
+
+**For M16:** `@Observed` methods have no `optic.component` attribute, so Steps can't show their component type.
+
+**Still unproven:** Spring Data repositories and HTTP client proxies in a full application, `@Bean`-declared classes
+without a stereotype, `@Async`, security and other third-party proxies, and Kotlin. Try a real application before
+releasing 0.2.0.
+
+## D-020 · Request path capture: details the spike did not cover (M13)
+
+- **The component limit is capped, not rejected.** LLD §19.9 wants `optic.traces.components.max-per-trace` below
+  `max-spans-per-trace`. Failing startup would break applications that already set a small `max-spans-per-trace`
+  and never set the new property, so the value is lowered to `max-spans-per-trace - 1` instead.
+- **Two more skip rules** (LLD §19.3): private methods Spring calls itself, such as a private `@EventListener` or
+  `@GetMapping`, and package-private methods inherited from another package. Neither works on a class proxy.
+- **Interfaces are checked with their parents.** The spike only looked at interfaces a class names directly and
+  missed, for example, an `Advice` implemented through `MethodInterceptor`.
+- **`spring.aop.auto=false` counts as interface proxies**, because Spring then no longer forces class proxies.
+- **Extra self-metric `optic.components.failures`** for "caught and counted" in LLD §19.4.
+- **Cost** (Apple M4 Pro, load average 7, best of 8 runs, five nested calls): about 0.3 µs per sampled call, 0.04 µs
+  unsampled, 7–12 µs per component a failure passes through. The final benchmark is M19.
+
+## D-019 · A request root replaces a stored span at the cap instead of exceeding it (M12)
+
+The first draft of LLD §19.6 always accepted root spans, even when a trace had reached
+`optic.traces.max-spans-per-trace`. Callers choose the trace id through `traceparent`, so a client that reuses one
+id would add a `SERVER` span per request without limit. `TraceEntry` therefore drops one stored span to make room:
+the earliest arrival, which is a leaf because children end first, and a failed span only if nothing else is left.
+If only roots are stored, the new one is dropped. Either way it counts in `optic.store.spans.dropped`.
+
 ## D-018 · Log capture skips only Optic's library packages (M8)
 
 LLD §8.4 says to skip every logger starting with `in.codefarm.optic`. That also skipped the sample app
@@ -31,6 +130,9 @@ Central requires one), POM metadata (Apache-2.0, SCM, developer) and signing. Si
 key is configured, so `publishToMavenLocal` keeps working without GPG. Releases are uploaded by
 `.github/workflows/release.yml` on a `v*` tag and stay in the portal until published by hand, because a
 release on Central can never be changed or deleted.
+
+Snapshots are published by `.github/workflows/snapshot.yml`, started by hand. The same Gradle task sends a `-SNAPSHOT`
+version to Central's snapshot repository without the portal's review step, so the workflow refuses any other version.
 
 ## D-014 · `optic-spring-boot` compiles non-incrementally (M11)
 
