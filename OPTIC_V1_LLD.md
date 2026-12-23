@@ -677,7 +677,7 @@ M1–M11 are v1. 0.2.0 continues with M12–M19 in §19.13.
 
 ## 19. Request path — component spans (0.2.0)
 
-> **Status:** M12 (§19.6) and M13 (§19.3, §19.4, component properties of §19.9) are built, M14 was tried on the sample app (D-021), M15 (§19.5) is built (D-022), and M16–M18 (§19.7, §19.8) are built (D-023); M19 is open. A throwaway spike against Spring Boot 4.2.0 on JDK 25 confirmed the approach; its
+> **Status:** M12 (§19.6) and M13 (§19.3, §19.4, component properties of §19.9) are built, M14 was tried on the sample app (D-021), M15 (§19.5) is built (D-022), M16–M18 (§19.7, §19.8) are built (D-023), and M19 is done (D-024). A throwaway spike against Spring Boot 4.2.0 on JDK 25 confirmed the approach; its
 > results are in §19.11. Where this section changes a v1 rule, the v1 section links here.
 
 ### 19.1 Goal and scope
@@ -696,7 +696,7 @@ v1 already has the rest: W3C trace ids, the waterfall and trace↔logs linking. 
 - **On by default**, switched off with `optic.traces.components.enabled=false`.
 - **Trace id format is unchanged:** W3C `traceparent`, 32 hex characters, as Boot produces it. B3 is accepted inbound. Optic never defines its own format.
 - **The promise is "every Spring component the request crossed", not "every method".** Calls that don't go through a Spring proxy are invisible: private methods, `this.method()`, static methods, objects created with `new`. Seeing them needs a Java agent, which Optic does not use.
-- **Accuracy:** order, nesting and failures are exact for traced components on the request thread. Capture adds roughly 2–4 µs per call, so timings are reliable from about 1 ms and overstate very fast methods.
+- **Accuracy:** order, nesting and failures are exact for traced components on the request thread. Capture adds roughly 1 µs per call (D-024), so timings are reliable from about 1 ms and overstate very fast methods.
 - **Non-goals for 0.2.0:** one view across several services (§19.8), SQL statements (the likely next feature), method arguments or return values, `@Bean`-declared classes without a stereotype, WebFlux, sampling profilers.
 
 ### 19.2 Capture approach
@@ -908,7 +908,9 @@ Component spans cannot meet the 2 µs per-request target in §13. That target st
 | Unsampled or untraced call | ≤ 0.5 µs mean |
 | Request with 20 component calls | ≤ 100 µs added at p50 |
 
-Memory at ~600 B per span, with default caps (1,250 retained traces):
+All three are met: 0.32 µs, 0.04 µs and 20 µs (D-024).
+
+Memory at ~600 B per span (an upper estimate; component spans measured 310–350 B), with default caps (1,250 retained traces):
 
 | Traces | Memory |
 |---|---|

@@ -1,6 +1,6 @@
 # Architecture
 
-How Codefarm Optic is built, as of `0.1.0`. For the full design see [OPTIC_V1_LLD.md](../OPTIC_V1_LLD.md);
+How Codefarm Optic is built, as of `0.2.0-SNAPSHOT`. For the full design see [OPTIC_V1_LLD.md](../OPTIC_V1_LLD.md);
 for every place the build differs from it, see [DECISIONS.md](DECISIONS.md).
 
 ## The idea in one paragraph
@@ -34,7 +34,7 @@ graph LR
 |---|---|---|
 | `optic-core` | Domain records, histograms, store SPI and in-memory stores, collectors, query services, `OpticMetrics` API | Micrometer, OpenTelemetry SDK, Spring context/AOP. No Spring Web, no Boot. |
 | `optic-ui` | One controller per page, Thymeleaf templates, vendored HTMX, uPlot and fonts | `optic-core` query types only |
-| `optic-spring-boot` | Six `@AutoConfiguration` classes, `OpticProperties`, the Spring MVC observation handler, security wiring | `optic-core`; `optic-ui`, Logback, AOP and Security as optional |
+| `optic-spring-boot` | Seven `@AutoConfiguration` classes, `OpticProperties`, the Spring MVC observation handler, security wiring | `optic-core`; `optic-ui`, Logback, AOP and Security as optional |
 | `optic-spring-boot-starter` | Nothing but dependencies: core, auto-config, UI, actuator, OpenTelemetry, Thymeleaf, AspectJ starters | — |
 | `optic-sample-app` | Orders/products/payments/cart shop with a load generator (`demo` profile) | the starter |
 
@@ -95,14 +95,32 @@ flowchart LR
 5. **Render.** Controllers call one query service and render a template. HTMX re-fetches page fragments every
    3–10 seconds; uPlot draws charts from a small JSON API (`/optic/api/series`).
 
-## The four signal sources
+## The signal sources
 
 | Signal | Hook into Spring | What is kept | Notes |
 |---|---|---|---|
 | HTTP | `ObservationHandler<ServerRequestObservationContext>` | method, route **pattern** (never the raw URI), status, duration, exception type | `/optic` and actuator requests are excluded by an `ObservationPredicate`. Exceptions handled by `@ExceptionHandler` are still counted (D-008). |
 | Traces | `SpanExporter` bean, picked up by Boot's OpenTelemetry auto-config | span tree, timings, status, up to 32 attributes | Sensitive attributes (`password`, `token`, `authorization`, …) masked; URL query strings stripped. Works alongside your own OTLP exporter. |
+| Components | AOP interceptor around the application's `@Controller`, `@Service`, `@Repository`, `@Component` and Spring Data beans | one span per call: class, method, component type, duration, exception; never arguments or return values | Child spans of the HTTP span, so they travel the same way as other spans. At most 100 per trace. Classes that can't be proxied safely are skipped and listed on the Config page. |
 | Logs | Logback appender `OPTIC` on the root logger | level, logger, thread, message, MDC `traceId`/`spanId`, first 20 stack lines | Re-attached if Boot resets logging. Optic's own library loggers are skipped (D-018). |
 | Business | Micrometer meters tagged `optic.business=true` | counter deltas, gauge values, timer counts and latency histograms | Declared through YAML rules (AOP advisor + SpEL), `@Counted`/`@Timed`/`@Observed`, or the `OpticMetrics` bean. |
+
+## The request path page
+
+`TraceQuery` turns the stored spans of one trace into a `RequestPath`; the UI only draws it.
+
+```mermaid
+flowchart LR
+    s[(TraceStore<br/>flat spans)] --> t[SpanTree<br/>parents and children]
+    t --> b[RequestPathBuilder<br/>groups repeats, own time,<br/>where a failure started]
+    b --> p[RequestPath]
+    p --> steps[Steps view]
+    p --> l[FlowLayout] --> d[FlowDiagram<br/>positioned boxes and lines] --> flow[Flow view]
+    t --> w[Waterfall view]
+```
+
+The server renders the finished diagram; `optic.js` only moves a dot along it. The page therefore works without
+JavaScript, and nothing plays by itself when the reader prefers reduced motion.
 
 ## Layering inside `optic-core`
 
@@ -127,7 +145,8 @@ interfaces and nothing else changes.
 |---|---|---|
 | `OpticCoreAutoConfiguration` | `optic.enabled` (default true) | stores, buffer, flusher (`SmartLifecycle`), instance identity, query services, self-metrics, startup report |
 | `OpticHttpAutoConfiguration` | servlet web app + `optic.http.enabled` | observation handler and predicate |
-| `OpticTracingAutoConfiguration` | OpenTelemetry SDK present + `optic.traces.enabled` | `OpticSpanExporter` |
+| `OpticTracingAutoConfiguration` | OpenTelemetry SDK present + `optic.traces.enabled` | `OpticSpanExporter`; the trace ID response filter if `optic.traces.response-header` is set |
+| `OpticComponentAutoConfiguration` | tracing and AOP present + `optic.traces.components.enabled` | component interceptor and its advisor, context propagation for `@Async` |
 | `OpticLoggingAutoConfiguration` | Logback present + `optic.logs.enabled` | appender installer |
 | `OpticBusinessAutoConfiguration` | `optic.business.enabled` | `OpticMetrics`, meter sampler, one AOP advisor if YAML rules exist |
 | `OpticUiAutoConfiguration` | servlet app + Thymeleaf + `optic.ui.access != DISABLED` | controllers under `optic.ui.path`, asset handler, access control |
@@ -150,9 +169,10 @@ interfaces and nothing else changes.
 
 ## Guarantees
 
-- **Never slows or breaks the host.** No locks, I/O or regex on the request path; failures in collectors,
+- **Never breaks the host, and costs little.** A recorded component call adds about 1 µs (D-024). No locks, I/O or regex on the request path; failures in collectors,
   SpEL rules or stores are caught, counted under `optic.*` self-metrics and dropped.
-- **Bounded memory.** Typically 15–25 MB, about 65 MB with every cap full ([budget](CONFIGURATION.md#memory-budget)).
+- **Bounded memory.** Typically 15–25 MB, about 65 MB with every cap full, up to 130 MB if every trace
+  reaches the component limit ([budget](CONFIGURATION.md#memory-budget)).
 - **Privacy.** No request bodies, headers, cookies or query strings are stored.
 - **Visible health.** Optic's own meters (`optic.buffer.*`, `optic.store.*`, `optic.flush.duration`, tagged
   `optic.internal=true`) show up in your existing metrics export.

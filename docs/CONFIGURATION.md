@@ -122,6 +122,8 @@ optic:
   `ContextPropagatingTaskDecorator` or similar.
 - Component spans are ordinary spans, so a configured OTLP exporter sends them too, which can raise the bill of a
   tracing vendor. Set `optic.traces.components.enabled=false` to switch them off.
+- The cost is about 1 µs per component call on a request thread: 20 µs for a request with 20 calls. An exception costs
+  about 10 µs for each component it passes through.
 - The Config page lists the skipped classes with the reason.
 - HTTP client calls are shown as network calls when the client is built from Boot's `RestClient.Builder`; a plain
   `RestClient.create()` is not seen. Database calls have no span, so their time counts as time inside your application.
@@ -176,12 +178,12 @@ Optic never records request bodies, headers, cookies or query strings. Span attr
 
 All stores are bounded. Typical applications (up to ~50 endpoints) use about **15–25 MB**; with every default cap
 full the worst case is about **65 MB** at ~20 spans per trace. Requests that cross many components store more spans:
-on small heaps lower `optic.traces.max-traces`, `optic.traces.components.max-per-trace` or the sampling probability.
+if every trace reaches the 100-component limit, the total is about **130 MB**. On small heaps lower `optic.traces.max-traces`, `optic.traces.components.max-per-trace` or the sampling probability.
 
 | Store | Formula | Defaults |
 |---|---|---|
 | Metrics | `series × (retention / resolution) × ~250 B` | 500 series × 360 slots × 250 B ≈ **45 MB** when the series cap is full; a 30-endpoint app ≈ **3 MB** |
-| Traces | `(max-traces + keep-errors + keep-slowest) × spans per trace × ~600 B` | ~1,000 traces × ~20 spans × 600 B ≈ **12 MB**; ≈ **76 MB** if every trace reaches the 100-component limit |
+| Traces | `(max-traces + keep-errors + keep-slowest) × spans per trace × ~600 B` | ~1,000 traces × ~20 spans × 600 B ≈ **12 MB**; ≈ **76 MB** if every trace reaches the 100-component limit (component spans are smaller, about 350 B, so this is an upper estimate) |
 | Logs | `buffer-size × ~600 B` | 10,000 × 600 B ≈ **6 MB** |
 | Buffers | `capacity × ~150 B` while waiting for the next flush (normally almost empty) | < 1 MB in steady state; a completely full span buffer briefly holds 40,000 × ~600 B ≈ **24 MB** |
 

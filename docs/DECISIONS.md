@@ -2,6 +2,29 @@
 
 Deviations from `OPTIC_V1_LLD.md` and choices the spec left open. Newest first.
 
+## D-024 · Final benchmark of the request path (M19)
+
+Apple M4 Pro (12 cores), Java 26, Spring Boot 4.2.0. **The machine was not idle** as LLD §19.13 asks: other programs
+used about 15% of the CPU (load average 7–10). "Off" and "on" rounds therefore alternated against the same background.
+Every budget in LLD §19.10 is met with enough margin that an idle machine would not change the outcome.
+
+| Case | Budget | Measured |
+|---|---|---|
+| Sampled call, tight loop | ≤ 2 µs mean | 0.32 µs |
+| Unsampled call, tight loop | ≤ 0.5 µs mean | 0.04 µs |
+| Request with 20 component calls, 500 req/s | ≤ 100 µs added at p50 | 20 µs (17–24 across 8 rounds); p99 +40 µs |
+| Same request, one connection flat out | same | 16 µs (12–28 across 10 rounds); p99 +28 µs |
+
+- **Failures** cost 7–12 µs for each component they pass through when sampled, 1.2 µs when not. No budget was set.
+- **Dropped spans:** none at 500 req/s with 21 spans each (10,500 spans/s). Flat out, about 15,000 req/s, the buffer
+  drops spans as designed, so that row includes less storing work than a real load would.
+- **Memory:** 310–350 B of live heap per component span (two runs, about 21,000 extra spans each). The formulas keep
+  ~600 B, because HTTP and failed spans carry more attributes and messages.
+- **Method:** tight loop: 3 JVM runs, 10 measured rounds of 100,000 iterations after warm-up, no span export. Requests: two
+  JVMs that differ only in `optic.traces.components.enabled`, 12,000 (paced) and 30,000 (flat out) requests each.
+
+**Not covered:** concurrent connections, and a large real application (see D-021).
+
 ## D-023 · Request path page: choices the spec left open (M16–M18)
 
 - **One more summary rule.** An exception that became an error response (for example a 404 from `@ExceptionHandler`)

@@ -13,7 +13,7 @@ logs, traces and business metrics for your application, with no agent, collector
 |---|---|
 | **Overview** | Requests per minute, p50/p95/p99 latency, error rate, latency chart, errors by type, busiest endpoints, business metrics |
 | **Endpoints** | RED metrics per route, sortable; per-endpoint charts, responses by outcome, top exceptions, slowest traces |
-| **Traces** | Recent, slowest and failed traces; span waterfall, span details and the trace's own log lines |
+| **Traces** | Recent, slowest and failed traces; the path of each request through your components as an animated diagram, nested steps or waterfall; the trace's own log lines |
 | **Logs** | Live tail with level, text and trace-id filters; every line links to its trace |
 | **Business** | Your own counters, gauges and timers (config rules, annotations or code) |
 | **Instances / Config** | Running instance, effective configuration, which features are active and why |
@@ -67,6 +67,28 @@ curl 'http://localhost:8080/demo/load?rps=20&errorRate=0.05'   # runs for 10 min
 open http://localhost:8080/optic
 ```
 
+## Request path (0.2.0, not released yet)
+
+Open a trace to see every Spring component the request went through, with timings and the step that failed:
+
+```
+http post /api/orders
+└─ OrderController.place
+   └─ OrderService.place
+      ├─ ProductCatalog.find
+      └─ PaymentClient.charge
+         └─ http post → payments.example.com   (network call)
+```
+
+- **On by default, no annotations needed.** It covers `@Controller`, `@Service`, `@Repository`, `@Component` and Spring
+  Data repositories in your application's packages. Switch it off with `optic.traces.components.enabled=false`.
+- **Standard trace IDs.** Optic uses the W3C `traceparent` ID that Spring Boot already creates and passes on, so it matches your
+  logs and other tracing tools. `optic.traces.response-header=X-Trace-Id` also returns it to callers.
+- **Not visible:** calls that skip the Spring proxy (`this.method()`, private methods, objects created with `new`),
+  database calls, and HTTP clients not built from Boot's `RestClient.Builder`.
+
+Details: [Request path](docs/CONFIGURATION.md#request-path-component-spans).
+
 ## Business metrics
 
 Three ways to declare them. All end up as regular Micrometer meters tagged `optic.business=true`, so Prometheus
@@ -109,7 +131,7 @@ opticMetrics.gauge("cart.open", carts, Carts::openCount);
 
 - **Sampling.** Optic sets `management.tracing.sampling.probability=1.0` (every request is traced) unless you set it. Lower it, e.g. to `0.1`.
 - **Access.** Keep `optic.ui.access` at `LOCALHOST` or use `ROLE` with Spring Security. Never `ANY` on a public network.
-- **Memory.** Everything is bounded: typically 15–25 MB, about 65 MB with every cap full. See the [memory budget](docs/CONFIGURATION.md#memory-budget).
+- **Memory.** Everything is bounded: typically 15–25 MB, about 65 MB with every cap full, and up to 130 MB if every trace crosses 100 components. See the [memory budget](docs/CONFIGURATION.md#memory-budget).
 - **Privacy.** Optic never stores request bodies, headers, cookies or query strings. Sensitive span attributes (`password`, `token`, `authorization`, …) are masked.
 - **Data lives in memory** in v1: it is per instance and gone after a restart. Shared stores (Redis, JDBC) and a standalone Optic server are planned for v2.
 
@@ -125,7 +147,8 @@ All settings: [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 More detail, with diagrams: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-The request path costs one timestamp and one non-blocking queue offer. If a buffer or store is full, Optic drops
+Measuring a request costs one timestamp and one non-blocking queue offer, plus about 1 µs for each component call that
+is recorded. If a buffer or store is full, Optic drops
 and counts the data (`optic.buffer.dropped`, `optic.store.*.dropped`) instead of slowing your application down.
 
 ## Building from source
