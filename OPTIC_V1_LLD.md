@@ -89,7 +89,7 @@ codefarm-optic/
 ├── optic-ui/                        controllers, Thymeleaf templates, static assets
 ├── optic-spring-boot-starter/       no code: `java-library` with `api` deps on core + autoconfigure + ui + required Boot starters
 ├── optic-sample-app/                demo app with orders/payments endpoints and load generator
-├── .github/workflows/              ci.yml (./gradlew build), release.yml (v* tag → Maven Central)
+├── .github/workflows/              ci.yml (./gradlew build), release.yml (v* tag → Maven Central), snapshot.yml (manual → snapshot repository)
 ├── LICENSE, CHANGELOG.md, README.md
 └── docs/
     ├── ARCHITECTURE.md              as-built architecture tour

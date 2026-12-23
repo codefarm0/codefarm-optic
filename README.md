@@ -57,6 +57,42 @@ Optic ready at http://localhost:8080/optic (http metrics, traces, logs, business
 By default the UI only answers requests from `localhost`. With Spring Security on the classpath it requires the
 `OPTIC` role instead. See [UI access](docs/CONFIGURATION.md#ui-access-opticuiaccess).
 
+## Try a snapshot
+
+Unreleased changes are published by hand as snapshots. They can change or break at any time and are deleted after
+90 days, so don't use them in production. Add the snapshot repository:
+
+Gradle:
+
+```kotlin
+repositories {
+    mavenCentral()
+    maven("https://central.sonatype.com/repository/maven-snapshots/") {
+        content { includeGroup("in.codefarm.optic") }
+        mavenContent { snapshotsOnly() }
+    }
+}
+
+dependencies {
+    implementation("in.codefarm.optic:optic-spring-boot-starter:0.2.0-SNAPSHOT")
+}
+```
+
+Maven, with the version `0.2.0-SNAPSHOT` for the starter:
+
+```xml
+<repositories>
+  <repository>
+    <id>central-portal-snapshots</id>
+    <url>https://central.sonatype.com/repository/maven-snapshots/</url>
+    <releases><enabled>false</enabled></releases>
+    <snapshots><enabled>true</enabled></snapshots>
+  </repository>
+</repositories>
+```
+
+Builds cache a snapshot for a day. To get a newer one sooner, run Gradle with `--refresh-dependencies` or Maven with `-U`.
+
 ## Try the demo
 
 The sample shop app has orders, products, payments (with 5% simulated gateway timeouts) and a built-in load generator:
@@ -167,6 +203,14 @@ and counts the data (`optic.buffer.dropped`, `optic.store.*.dropped`) instead of
 | `optic-spring-boot` | Auto-configuration and `optic.*` properties |
 | `optic-spring-boot-starter` | The one dependency applications add |
 | `optic-sample-app` | Demo shop with load generator |
+
+### Publishing a snapshot
+
+On GitHub open **Actions → Snapshot → Run workflow** and choose a branch. The workflow runs the full build and publishes
+the version in `gradle.properties`, which must end in `-SNAPSHOT`. Publishing again replaces the previous snapshot.
+
+One-time setup: at <https://central.sonatype.com/publishing/namespaces>, open the menu next to the namespace and choose
+**Enable SNAPSHOTs**.
 
 ### Releasing
 

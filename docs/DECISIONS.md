@@ -131,6 +131,9 @@ key is configured, so `publishToMavenLocal` keeps working without GPG. Releases 
 `.github/workflows/release.yml` on a `v*` tag and stay in the portal until published by hand, because a
 release on Central can never be changed or deleted.
 
+Snapshots are published by `.github/workflows/snapshot.yml`, started by hand. The same Gradle task sends a `-SNAPSHOT`
+version to Central's snapshot repository without the portal's review step, so the workflow refuses any other version.
+
 ## D-014 · `optic-spring-boot` compiles non-incrementally (M11)
 
 With Gradle's incremental compilation, an unchanged `OpticProperties` reaches `spring-boot-configuration-processor`

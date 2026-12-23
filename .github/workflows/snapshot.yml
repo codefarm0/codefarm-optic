@@ -1,0 +1,46 @@
+name: Snapshot
+
+# Actions > Snapshot > Run workflow publishes the chosen branch to Maven Central's snapshot repository.
+# It is available at once; there is no Publish step in the portal. Snapshots are deleted after 90 days.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snapshot
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check that this is a snapshot version
+        run: |
+          version=$(sed -n 's/^version=//p' gradle.properties)
+          case "$version" in
+            *-SNAPSHOT) echo "VERSION=$version" >> "$GITHUB_ENV" ;;
+            *) echo "::error::$version is not a snapshot. Set a version ending in -SNAPSHOT in gradle.properties."; exit 1 ;;
+          esac
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Build and test
+        run: ./gradlew build
+      - name: Publish to the snapshot repository
+        run: ./gradlew publishToMavenCentral -Pversion="$VERSION" --no-configuration-cache
+        env:
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
+      - name: Show how to use it
+        run: |
+          {
+            echo "Published \`in.codefarm.optic:optic-spring-boot-starter:$VERSION\` from \`$GITHUB_REF_NAME\` ($GITHUB_SHA)."
+            echo
+            echo "Repository: https://central.sonatype.com/repository/maven-snapshots/"
+          } >> "$GITHUB_STEP_SUMMARY"
