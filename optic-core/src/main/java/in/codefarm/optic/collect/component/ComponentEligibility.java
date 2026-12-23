@@ -60,12 +60,19 @@ public final class ComponentEligibility implements ClassFilter {
     @Override
     public boolean matches(Class<?> beanClass) {
         if (Proxy.isProxyClass(beanClass)) {
-            return applicationInterface(beanClass).isPresent();
+            Optional<Class<?>> type = applicationInterface(beanClass);
+            type.ifPresent(found -> skipReasons.putIfAbsent(found, Optional.empty()));
+            return type.isPresent();
         }
         Class<?> type = ClassUtils.getUserClass(beanClass);
         return isInPackages(type)
                 && AnnotatedElementUtils.hasAnnotation(type, Component.class)
                 && skipReasons.computeIfAbsent(type, this::inspect).isEmpty();
+    }
+
+    /** Number of component types that are traced. */
+    public long traced() {
+        return skipReasons.values().stream().filter(Optional::isEmpty).count();
     }
 
     /** Component classes that are not traced, by class name, with the reason. */

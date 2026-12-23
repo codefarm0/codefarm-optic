@@ -45,6 +45,11 @@ public record WaterfallSpan(
         attributes = Collections.unmodifiableMap(new TreeMap<>(attributes));
     }
 
+    /** Called host when the span is a network call. */
+    public @Nullable String target() {
+        return NetworkTarget.of(kind, name, attributes);
+    }
+
     /** CSS for the span bar, e.g. {@code left:12.50%;width:40.00%}. */
     public String barStyle() {
         return String.format(Locale.ROOT, "left:%.2f%%;width:%.2f%%", offsetPercent, widthPercent);

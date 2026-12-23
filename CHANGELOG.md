@@ -8,6 +8,11 @@ before 1.0, minor versions may change the `optic.*` properties.
 - Traces show the request path: one span for each call into a `@Controller`, `@Service`, `@Repository`, `@Component`
   or Spring Data repository of the application. On by default; switch it off with
   `optic.traces.components.enabled=false`. A configured OTLP exporter receives these spans too.
+- The trace page has three views: Flow (an animated diagram of the path), Steps (nested calls with own time) and the
+  waterfall. Network calls stand out from internal ones, repeated calls are grouped, and the first line says what
+  failed or took the time.
+- Traces can be opened by ID from the Traces page, and `optic.traces.response-header` returns the ID to callers.
+- The Config page lists components that are not recorded, with the reason.
 - `@Async` calls appear under the component that started them when `spring.task.execution.propagate-context=true`.
 - Traces that reach `optic.traces.max-spans-per-trace` keep their HTTP root span, name and route.
 - `optic.buffer.span-capacity` now defaults to `40000` (was `10000`), so bursts drop fewer spans.

@@ -38,6 +38,7 @@ nothing. Your IDE autocompletes these properties from the generated configuratio
 | `optic.traces.keep-slowest` | `50` | Number of slowest traces kept in addition to recent traces. |
 | `optic.traces.max-spans-per-trace` | `200` | Maximum number of spans kept per trace. |
 | `optic.traces.max-traces` | `1000` | Maximum number of recent traces kept. |
+| `optic.traces.response-header` |  | Response header that carries the trace id, for example "X-Trace-Id"; no header when unset. |
 | `optic.ui.access` | `LOCALHOST` | Who may open the UI. |
 | `optic.ui.enabled` | `true` | Whether the UI is served. |
 | `optic.ui.path` | `/optic` | Base path of the UI; must start with "/". |
@@ -121,6 +122,22 @@ optic:
   `ContextPropagatingTaskDecorator` or similar.
 - Component spans are ordinary spans, so a configured OTLP exporter sends them too, which can raise the bill of a
   tracing vendor. Set `optic.traces.components.enabled=false` to switch them off.
+- The Config page lists the skipped classes with the reason.
+- HTTP client calls are shown as network calls when the client is built from Boot's `RestClient.Builder`; a plain
+  `RestClient.create()` is not seen. Database calls have no span, so their time counts as time inside your application.
+
+### Finding a trace by its ID
+
+Paste a trace ID from a log line into "Open a trace by ID" on the Traces page. To give callers the ID, name a header:
+
+```yaml
+optic:
+  traces:
+    response-header: X-Trace-Id   # on every traced response, errors included
+```
+
+Optic keeps the trace ID of an incoming `traceparent` header and follows its sampling decision. On public endpoints,
+strip `traceparent` at the gateway: otherwise outside callers can choose trace IDs and force sampling.
 
 ### Turning features off
 

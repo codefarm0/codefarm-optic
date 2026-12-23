@@ -13,6 +13,16 @@
     <div th:replace="~{optic/fragments/controls :: controls}"></div>
   </header>
 
+  <form class="card filters find" method="get" th:action="@{${ui.path() + '/traces'}}" aria-label="Open a trace by ID">
+    <input type="hidden" name="range" th:value="${ui.range().label()}">
+    <input type="hidden" name="instance" th:if="${ui.instance() != null}" th:value="${ui.instance()}">
+    <label for="traceId">Open a trace by ID</label>
+    <input id="traceId" name="traceId" class="input" placeholder="4bf92f3577b34da6a3ce929d0e0e4736" autocomplete="off" spellcheck="false"
+           th:value="${invalidTraceId}" th:attr="aria-invalid=${invalidTraceId != null} ? 'true' : null,aria-describedby=${invalidTraceId != null} ? 'traceId-error' : null">
+    <button class="button primary" type="submit">Open trace</button>
+    <p id="traceId-error" class="field-error" role="alert" th:if="${invalidTraceId != null}">Not a trace ID. It should be 32 characters, using 0–9 and a–f.</p>
+  </form>
+
   <form class="card filters" method="get" th:action="@{${ui.path() + '/traces'}}" aria-label="Trace filters">
     <input type="hidden" name="range" th:value="${ui.range().label()}">
     <input type="hidden" name="instance" th:if="${ui.instance() != null}" th:value="${ui.instance()}">

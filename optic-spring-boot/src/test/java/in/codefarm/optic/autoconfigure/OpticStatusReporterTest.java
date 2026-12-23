@@ -5,15 +5,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 import in.codefarm.optic.query.ConfigEntry;
 import in.codefarm.optic.query.ConfigReport;
 import in.codefarm.optic.query.FeatureStatus;
+import in.codefarm.optic.query.SkippedComponent;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.autoconfigure.aop.AopAutoConfiguration;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.ReactiveWebApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.stereotype.Service;
 
 class OpticStatusReporterTest {
 
@@ -21,6 +25,7 @@ class OpticStatusReporterTest {
             OpticCoreAutoConfiguration.class,
             OpticHttpAutoConfiguration.class,
             OpticTracingAutoConfiguration.class,
+            OpticComponentAutoConfiguration.class,
             OpticLoggingAutoConfiguration.class,
             OpticBusinessAutoConfiguration.class,
             OpticUiAutoConfiguration.class);
@@ -79,6 +84,53 @@ class OpticStatusReporterTest {
     }
 
     @Test
+    void componentsAreCountedAndSkippedOnesListedWithTheReason() {
+        new WebApplicationContextRunner()
+                .withConfiguration(ALL)
+                .withConfiguration(AutoConfigurations.of(AopAutoConfiguration.class))
+                .withPropertyValues("optic.traces.components.packages=in.codefarm.optic.autoconfigure")
+                .withUserConfiguration(Traced.class, FinalService.class)
+                .run(context -> {
+                    ConfigReport report =
+                            context.getBean(OpticStatusReporter.class).report();
+                    assertThat(byName(report).get("components").detail()).startsWith("1 traced, ");
+                    assertThat(report.skippedComponents())
+                            .contains(new SkippedComponent(FinalService.class.getName(), "final class"));
+                });
+    }
+
+    @Test
+    void componentsAreOffWhenSwitchedOffOrWithoutTraces() {
+        var runner = new WebApplicationContextRunner().withConfiguration(ALL);
+        runner.withPropertyValues("optic.traces.components.enabled=false")
+                .run(context -> assertThat(byName(context.getBean(OpticStatusReporter.class)
+                                        .report())
+                                .get("components")
+                                .detail())
+                        .isEqualTo("optic.traces.components.enabled=false"));
+        runner.withPropertyValues("optic.traces.enabled=false").run(context -> {
+            ConfigReport report = context.getBean(OpticStatusReporter.class).report();
+            assertThat(byName(report).get("components").active()).isFalse();
+            assertThat(report.skippedComponents()).isEmpty();
+        });
+    }
+
+    @Test
+    void traceIdHeaderFilterIsRegisteredOnlyWhenAHeaderIsNamed() {
+        var runner = new WebApplicationContextRunner().withConfiguration(ALL);
+        runner.run(context -> assertThat(context).doesNotHaveBean("opticTraceIdHeaderFilter"));
+        runner.withPropertyValues("optic.traces.response-header=")
+                .run(context -> assertThat(context.getBean("opticTraceIdHeaderFilter", FilterRegistrationBean.class)
+                                .isEnabled())
+                        .isFalse());
+        runner.withPropertyValues("optic.traces.response-header=X Trace: Id")
+                .run(context -> assertThat(context)
+                        .hasFailed()
+                        .getFailure()
+                        .hasStackTraceContaining("optic.traces.response-header must contain only"));
+    }
+
+    @Test
     void formatsDurationsLikeYaml() {
         assertThat(OpticStatusReporter.format(java.time.Duration.ofSeconds(10))).isEqualTo("10s");
         assertThat(OpticStatusReporter.format(java.time.Duration.ofHours(1))).isEqualTo("1h");
@@ -90,4 +142,10 @@ class OpticStatusReporterTest {
     private static Map<String, FeatureStatus> byName(ConfigReport report) {
         return report.features().stream().collect(Collectors.toMap(FeatureStatus::name, Function.identity()));
     }
+
+    @Service
+    static class Traced {}
+
+    @Service
+    static final class FinalService {}
 }

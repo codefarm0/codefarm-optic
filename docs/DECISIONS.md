@@ -2,6 +2,23 @@
 
 Deviations from `OPTIC_V1_LLD.md` and choices the spec left open. Newest first.
 
+## D-023 · Request path page: choices the spec left open (M16–M18)
+
+- **One more summary rule.** An exception that became an error response (for example a 404 from `@ExceptionHandler`)
+  gets its own sentence, between "failed" and "handled".
+- **The time split** is shown only when the trace has network calls.
+- **Flow draws a `SERVER` span as a step** when it makes network calls itself or has no steps; otherwise its box would
+  be empty. Local steps inside a network call are drawn next to it.
+- **Each run of omitted neighbours** becomes one "+n more" box, so the order of calls stays readable.
+- **Repeats are merged only for the same host,** otherwise calls to two services would look like one.
+- **Steps is rendered from a flat list with depths,** not a recursive fragment: Thymeleaf allows 100 nested fragments,
+  and a path can be deeper. Indentation stops after ten levels.
+- **The header filter is configured with tracing,** not with HTTP metrics, so it works when metrics are off.
+- **A handled failure of a network call still marks the trace "Error"** in lists and the title, as in v1 (LLD §19.6 exempts only
+  component spans), while the summary says that the request succeeded.
+
+**Still unproven:** `WebClient` and declarative HTTP clients.
+
 ## D-022 · Async work shares the component limit of its trace (M15)
 
 - **The budget crosses threads**, unlike LLD §19.5 first said. A Micrometer span restores the OpenTelemetry context it

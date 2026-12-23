@@ -6,7 +6,10 @@ import in.codefarm.optic.query.TraceView;
 import in.codefarm.optic.ui.view.UiContext;
 import jakarta.servlet.http.HttpServletResponse;
 import java.time.Duration;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -19,6 +22,10 @@ import org.springframework.web.bind.annotation.RequestParam;
 public class TracesController {
 
     static final int LIST_LIMIT = 100;
+    private static final String FLOW = "flow";
+    private static final String WATERFALL = "waterfall";
+    private static final Set<String> VIEWS = Set.of(FLOW, "steps", WATERFALL);
+    private static final Pattern TRACE_ID = Pattern.compile("[0-9a-f]{32}");
 
     private final TraceQuery traces;
 
@@ -32,7 +39,15 @@ public class TracesController {
             @RequestParam(name = "route", required = false) @Nullable String route,
             @RequestParam(name = "minMs", required = false) @Nullable Long minMs,
             @RequestParam(name = "errors", defaultValue = "false") boolean errorsOnly,
+            @RequestParam(name = "traceId", defaultValue = "") String searched,
             Model model) {
+        String traceId = searched.strip().toLowerCase(Locale.ROOT);
+        if (TRACE_ID.matcher(traceId).matches()) {
+            return "redirect:" + ui.traceHref(traceId);
+        }
+        if (!traceId.isEmpty()) {
+            model.addAttribute("invalidTraceId", searched.strip());
+        }
         addRows(ui, route, minMs, errorsOnly, model);
         model.addAttribute("routes", traces.routes(ui.timeRange(), ui.scope()));
         return "optic/traces";
@@ -53,16 +68,25 @@ public class TracesController {
     public String detail(
             @PathVariable String traceId,
             @RequestParam(name = "span", required = false) @Nullable String spanId,
+            @RequestParam(name = "view", defaultValue = "") String view,
+            @RequestParam(name = "all", defaultValue = "false") boolean all,
             HttpServletResponse response,
             Model model) {
-        Optional<TraceView> view = traces.detail(traceId);
+        Optional<TraceView> trace = traces.detail(traceId);
         model.addAttribute("traceId", traceId);
-        if (view.isEmpty()) {
+        if (trace.isEmpty()) {
             response.setStatus(HttpServletResponse.SC_NOT_FOUND);
             return "optic/trace-missing";
         }
-        model.addAttribute("trace", view.get());
-        model.addAttribute("selected", view.get().selected(spanId));
+        model.addAttribute("trace", trace.get());
+        model.addAttribute("selected", trace.get().selected(spanId));
+        model.addAttribute("span", spanId);
+        // Empty: the page holds Flow and Steps, and CSS shows the one that fits the screen.
+        String shown = VIEWS.contains(view) ? view : "";
+        model.addAttribute("view", shown);
+        if (shown.isEmpty() || shown.equals(FLOW)) {
+            model.addAttribute("flow", trace.get().path().flow(all));
+        }
         return "optic/trace";
     }
 
@@ -70,15 +94,17 @@ public class TracesController {
     public String span(
             @RequestParam("traceId") String traceId,
             @RequestParam("spanId") String spanId,
+            @RequestParam(name = "view", defaultValue = WATERFALL) String view,
             HttpServletResponse response,
             Model model) {
-        Optional<TraceView> view = traces.detail(traceId);
-        if (view.isEmpty() || view.get().span(spanId).isEmpty()) {
+        Optional<TraceView> trace = traces.detail(traceId);
+        if (trace.isEmpty() || trace.get().span(spanId).isEmpty()) {
             response.setStatus(HttpServletResponse.SC_NOT_FOUND);
             return "optic/trace-missing :: missing";
         }
-        model.addAttribute("trace", view.get());
-        model.addAttribute("selected", view.get().span(spanId).get());
+        model.addAttribute("trace", trace.get());
+        model.addAttribute("selected", trace.get().span(spanId).get());
+        model.addAttribute("view", view);
         return "optic/trace :: panel";
     }
 

@@ -677,7 +677,7 @@ M1–M11 are v1. 0.2.0 continues with M12–M19 in §19.13.
 
 ## 19. Request path — component spans (0.2.0)
 
-> **Status:** M12 (§19.6) and M13 (§19.3, §19.4, component properties of §19.9) are built, M14 was tried on the sample app (D-021), and M15 (§19.5) is built (D-022); the rest is designed, not built. A throwaway spike against Spring Boot 4.2.0 on JDK 25 confirmed the approach; its
+> **Status:** M12 (§19.6) and M13 (§19.3, §19.4, component properties of §19.9) are built, M14 was tried on the sample app (D-021), M15 (§19.5) is built (D-022), and M16–M18 (§19.7, §19.8) are built (D-023); M19 is open. A throwaway spike against Spring Boot 4.2.0 on JDK 25 confirmed the approach; its
 > results are in §19.11. Where this section changes a v1 rule, the v1 section links here.
 
 ### 19.1 Goal and scope
@@ -966,7 +966,7 @@ The benchmark is a manual run; don't add JMH to the build.
 
 1. ~~The cost of a failing call through several components.~~ Checked in M13: about 7–12 µs per layer, so every layer records the full exception.
 2. ~~Whether Boot 4.2 registers a span `ThreadLocalAccessor` in some setups, so Optic never adds a second one.~~ Checked in M15: Boot 4.2.0 registers none; Optic still backs off when one exists (D-022).
-3. The order of Boot's server observation filter, for the response header filter.
-4. That Boot's default sampler follows the caller's decision, with a `traceparent` ending in `-00`.
-5. That `client.name` reaches the stored span for `RestClient`, `WebClient` and declarative HTTP clients.
+3. ~~The order of Boot's server observation filter, for the response header filter.~~ Checked in M18: `HIGHEST_PRECEDENCE + 1`; Optic's filter uses `HIGHEST_PRECEDENCE + 2`.
+4. ~~That Boot's default sampler follows the caller's decision, with a `traceparent` ending in `-00`.~~ Checked in M18: nothing is stored, and the caller's id is still returned.
+5. That `client.name` reaches the stored span for `RestClient`, `WebClient` and declarative HTTP clients. Checked in M16 for `RestClient`, successful and refused; the other two are open.
 6. That startup time stays acceptable with several hundred newly proxied beans (M14).

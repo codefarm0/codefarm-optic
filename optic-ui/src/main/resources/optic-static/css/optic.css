@@ -55,6 +55,12 @@
   --warning-ink: #9a3a07;
   --success: #0b7a52;
   --live: #12a06e;
+  --network: #8a2fb5;
+  --network-2: #a95fcb;
+  --network-soft: #f7ecfc;
+  --network-line: #d9b4ea;
+  --wire: #c3cde3;
+  --branch: #c9d2e6;
   --dark: #0e1a3d;
   --dark-2: #1c2a5a;
   --dark-text: #c9d3f2;
@@ -923,6 +929,669 @@ a:hover {
   line-height: 1.5;
   color: #fbe7dc;
   overflow-wrap: anywhere;
+}
+
+/* ---------- Request path ---------- */
+
+.path {
+  flex: 2 1 560px;
+}
+
+.path-headline {
+  margin: 0;
+  font-size: 15px;
+  color: var(--ink-2);
+  max-width: 70ch;
+}
+
+.path-headline strong {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-size: 14px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.path-head,
+.step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 130px 70px 70px;
+  gap: 12px;
+  align-items: center;
+}
+
+.path-head {
+  padding: 0 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.path-head .num,
+.step .num {
+  text-align: right;
+}
+
+.path-tree,
+.path-tree ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.path-tree ol {
+  padding-left: 22px;
+}
+
+/* Very deep paths stop moving to the right, or nothing would be left for the names. */
+.path-tree ol ol ol ol ol ol ol ol ol ol ol {
+  padding-left: 0;
+}
+
+.path-tree li {
+  position: relative;
+}
+
+.path-tree ol > li::before {
+  content: "";
+  position: absolute;
+  left: -11px;
+  top: 0;
+  width: 13px;
+  height: 27px;
+  border-left: 1.5px solid var(--branch);
+  border-bottom: 1.5px solid var(--branch);
+  border-bottom-left-radius: 7px;
+}
+
+.path-tree ol > li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: -11px;
+  top: 0;
+  bottom: 0;
+  border-left: 1.5px solid var(--branch);
+}
+
+.step {
+  width: 100%;
+  min-height: 54px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.step:hover {
+  background: var(--hover);
+}
+
+.step[aria-pressed="true"] {
+  background: var(--primary-soft);
+}
+
+.step-main {
+  min-width: 0;
+  display: block;
+}
+
+.step-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.step-name b {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.step[aria-pressed="true"] .step-name b {
+  font-weight: 600;
+}
+
+.step-kind {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-height: 24px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.step-kind .badge,
+.step-kind .service,
+.step-kind .times {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+.step .num {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.step .num.total {
+  color: var(--muted);
+}
+
+.step .num i {
+  display: none;
+  font-style: normal;
+}
+
+.times {
+  font: 600 12px var(--font-mono);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--dark);
+  color: #fff;
+}
+
+.service {
+  font: 600 12px var(--font-text);
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #b9c6ee;
+  color: var(--primary-dark);
+  background: #fff;
+}
+
+.badge.quiet {
+  background: var(--line-soft);
+  color: var(--ink-2);
+}
+
+.badge.passed {
+  background: transparent;
+  color: var(--warning-ink);
+  padding: 4px 0;
+}
+
+.notice {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #fff7e6;
+  color: #6b4700;
+  font-size: 14px;
+}
+
+.find {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.find .input {
+  flex: 1 1 340px;
+  max-width: 420px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.field-error {
+  flex-basis: 100%;
+  font-size: 13px;
+  color: var(--warning-text);
+  margin: 0;
+}
+
+.input[aria-invalid="true"] {
+  border-color: var(--warning);
+}
+
+.causes {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 10px;
+  max-width: 70ch;
+}
+
+@media (max-width: 800px) {
+  .path-head {
+    display: none;
+  }
+  .step {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .step > .track,
+  .step .num.total {
+    display: none;
+  }
+  .path-tree ol {
+    padding-left: 14px;
+  }
+  .path-tree ol > li::before {
+    left: -8px;
+    width: 10px;
+  }
+  .path-tree ol > li:not(:last-child)::after {
+    left: -8px;
+  }
+  .step .num i {
+    display: inline;
+    color: var(--muted);
+  }
+}
+
+/* ---------- Network calls and flow view ---------- */
+
+
+.net-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 600 12px var(--font-text);
+  color: var(--network);
+  background: var(--network-soft);
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+
+.fill.network,
+.span-bar.network {
+  background: repeating-linear-gradient(135deg, var(--network) 0 5px, var(--network-2) 5px 9px);
+}
+
+.split {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.split-bar {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.split-bar span {
+  min-width: 3px;
+  background: var(--primary);
+}
+
+.split-bar .network {
+  background: repeating-linear-gradient(135deg, var(--network) 0 5px, var(--network-2) 5px 9px);
+}
+
+.split-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.split-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.split-key i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--primary);
+}
+
+.split-key .network {
+  background: var(--network);
+}
+
+.flow-card {
+  flex: 1 1 100%;
+}
+
+.flow-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: center;
+}
+
+.flow-caption {
+  font-size: 14px;
+  color: var(--ink-2);
+  min-height: 20px;
+}
+
+.flow-scroll {
+  overflow-x: auto;
+  margin: 0 -8px;
+  padding: 4px 8px 10px;
+}
+
+.flow {
+  position: relative;
+  transform-origin: 0 0;
+}
+
+.flow > svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+.wire {
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 1.75;
+  transition: stroke .25s;
+}
+
+.wire.network {
+  stroke: var(--network);
+  stroke-dasharray: 6 5;
+  stroke-width: 2;
+}
+
+.wire.err {
+  stroke: var(--warning);
+}
+
+.svc {
+  position: absolute;
+  border: 1.5px solid #b9c6ee;
+  border-radius: 16px;
+  background: #f8faff;
+}
+
+.svc.remote {
+  border-color: var(--network-line);
+  background: #fdf8ff;
+}
+
+.svc.opaque {
+  border-style: dashed;
+}
+
+.svc-name {
+  position: absolute;
+  left: 14px;
+  right: 10px;
+  top: 9px;
+  font: 600 13px var(--font-head);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.svc.remote .svc-name {
+  color: #6b1f91;
+}
+
+.node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  padding: 6px 10px 9px;
+  border: 1px solid var(--field);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  transition: opacity .25s, border-color .25s, box-shadow .25s;
+}
+
+.node:hover {
+  border-color: var(--primary);
+}
+
+.node[aria-pressed="true"] {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-soft), 0 0 0 3.5px var(--primary);
+}
+
+.node b {
+  font: 600 12px var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.node small {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font: 400 12px var(--font-mono);
+  color: var(--muted);
+}
+
+.node small span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node em {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 4px;
+  background: var(--primary);
+}
+
+.node.opaque {
+  border-style: dashed;
+  border-color: var(--network-line);
+}
+
+.node.opaque small {
+  font-family: var(--font-text);
+}
+
+.node.err {
+  border-color: var(--warning);
+  background: #fffaf6;
+}
+
+.node.origin {
+  background: var(--warning-soft);
+}
+
+.node.err em {
+  background: var(--warning);
+}
+
+.node.many {
+  box-shadow: 3px 3px 0 -1px #fff, 3px 3px 0 0 var(--field), 6px 6px 0 -1px #fff, 6px 6px 0 0 var(--field);
+}
+
+.node.many[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--primary-soft), 0 0 0 3.5px var(--primary);
+}
+
+.node.many {
+  overflow: visible;
+}
+
+.node.many em {
+  border-bottom-left-radius: 9px;
+}
+
+.node .times {
+  position: absolute;
+  right: -8px;
+  top: -11px;
+}
+
+@media (min-width: 900px) {
+  .flow-card + .span-panel dl {
+    grid-template-columns: auto 1fr auto 1fr;
+  }
+}
+
+.wire-label {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  text-align: center;
+  font: 500 11px var(--font-mono);
+  color: var(--network);
+  white-space: nowrap;
+  line-height: 1.35;
+}
+
+.wire-label.err {
+  color: var(--warning-text);
+}
+
+.mark {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translate(-50%, -17px);
+  width: 86px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--ink-2);
+}
+
+.mark i {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--ink);
+  color: #fff;
+}
+
+.mark.end i {
+  background: #fff;
+  border: 3px solid var(--success);
+  color: var(--success);
+}
+
+.mark.end.err i {
+  border-color: var(--warning);
+  color: var(--warning-text);
+}
+
+.mark b {
+  font-size: 13px;
+  margin-top: 3px;
+}
+
+.dot {
+  fill: var(--primary);
+  stroke: #fff;
+  stroke-width: 2.5;
+  opacity: 0;
+}
+
+.dot.network {
+  fill: var(--network);
+}
+
+.dot.err {
+  fill: var(--warning);
+}
+
+.flow.playing .dot {
+  opacity: 1;
+}
+
+.flow.playing .wire:not(.lit) {
+  stroke: var(--wire);
+}
+
+.flow.playing .node:not(.lit),
+.flow.playing .wire-label:not(.lit),
+.flow.playing .mark.end:not(.lit) {
+  opacity: .42;
+}
+
+.flow.playing .node.now {
+  box-shadow: 0 0 0 4px rgba(31, 79, 224, .22);
+}
+
+.flow.playing .node.now.origin {
+  box-shadow: 0 0 0 5px rgba(232, 89, 12, .25);
+}
+
+.request-path {
+  flex: 2 1 560px;
+}
+
+.request-path.flow-card {
+  flex: 1 1 100%;
+}
+
+.fill.network.warning,
+.span-bar.network.error {
+  background: repeating-linear-gradient(135deg, var(--warning) 0 5px, #ffa36e 5px 9px);
+}
+
+.fail-mark {
+  margin-right: 5px;
+  color: var(--warning-text);
+}
+
+.net-mark {
+  margin-right: 5px;
+  color: var(--network);
+}
+
+.node.rest {
+  border-style: dashed;
+  background: var(--surface);
+}
+
+.wide-only {
+  display: block;
+}
+
+.narrow-only {
+  display: none;
+}
+
+/* Without a chosen view CSS picks Flow or Steps, so CSS also has to mark the current one. */
+.segmented.auto .wide-default {
+  background: var(--primary);
+  color: #fff;
+  font-weight: 600;
+}
+
+@media (max-width: 800px) {
+  .wide-only {
+    display: none;
+  }
+
+  .narrow-only {
+    display: block;
+  }
+
+  .segmented.auto .wide-default {
+    background: transparent;
+    color: var(--ink-2);
+    font-weight: 500;
+  }
+
+  .segmented.auto .narrow-default {
+    background: var(--primary);
+    color: #fff;
+    font-weight: 600;
+  }
 }
 
 /* ---------- Logs console ---------- */

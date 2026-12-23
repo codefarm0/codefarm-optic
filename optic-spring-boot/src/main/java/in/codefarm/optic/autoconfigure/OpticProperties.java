@@ -5,6 +5,7 @@ import in.codefarm.optic.model.LogLevel;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
@@ -88,6 +89,7 @@ public record OpticProperties(
      * @param keepErrors Number of most recent error traces kept in addition to recent traces.
      * @param keepSlowest Number of slowest traces kept in addition to recent traces.
      * @param components Request path settings.
+     * @param responseHeader Response header that carries the trace id, for example "X-Trace-Id"; no header when unset.
      */
     public record Traces(
             @DefaultValue("true") boolean enabled,
@@ -95,7 +97,10 @@ public record OpticProperties(
             @DefaultValue("200") int maxSpansPerTrace,
             @DefaultValue("200") int keepErrors,
             @DefaultValue("50") int keepSlowest,
-            @DefaultValue Components components) {
+            @DefaultValue Components components,
+            @Nullable String responseHeader) {
+
+        private static final Pattern HEADER_NAME = Pattern.compile("[A-Za-z0-9-]+");
 
         public Traces {
             requirePositive(maxTraces, "optic.traces.max-traces");
@@ -103,6 +108,12 @@ public record OpticProperties(
             requireNotNegative(keepErrors, "optic.traces.keep-errors");
             requireNotNegative(keepSlowest, "optic.traces.keep-slowest");
             components = components.cappedBelow(maxSpansPerTrace);
+            responseHeader = responseHeader == null || responseHeader.isBlank() ? null : responseHeader.strip();
+            if (responseHeader != null && !HEADER_NAME.matcher(responseHeader).matches()) {
+                throw new IllegalArgumentException(
+                        "optic.traces.response-header must contain only letters, digits and '-' but was '"
+                                + responseHeader + "'");
+            }
         }
     }
 
