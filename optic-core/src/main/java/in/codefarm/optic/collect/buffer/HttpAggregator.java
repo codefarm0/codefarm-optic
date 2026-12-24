@@ -38,6 +38,13 @@ final class HttpAggregator {
         return buckets;
     }
 
+    /** Drops open buckets that started before the given time; returns how many. */
+    int discardBefore(Instant oldest) {
+        int before = open.size();
+        open.keySet().removeIf(key -> key.startMillis() < oldest.toEpochMilli());
+        return before - open.size();
+    }
+
     private record BucketKey(EndpointKey endpoint, long startMillis) {}
 
     private static final class Accumulator {

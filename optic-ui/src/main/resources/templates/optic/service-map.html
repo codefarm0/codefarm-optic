@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org" th:replace="~{optic/layout :: page('Service map', 'service-map', ~{::#service-map})}">
+<body>
+<!-- Every link has a page address and loads this element again with the new state (hx-target, hx-swap and hx-sync are inherited). -->
+<div id="service-map" class="page" th:fragment="content"
+     th:with="empty=${map.connections().isEmpty()}, here='/service-map', part='/fragments/service-map'"
+     th:data-url="${ui.href(here, state.params())}" th:data-fragment="${ui.href(part, state.params())}" th:data-room="${room}"
+     hx-target="this" hx-swap="outerHTML" hx-sync="this:replace">
+  <div hidden th:hx-get="@{${ui.href(part, state.params())}}" hx-trigger="every 5s" hx-sync="#service-map:drop"></div>
+  <header class="page-header">
+    <div>
+      <h1 class="page-title">Service map</h1>
+      <div class="page-sub">
+        <span class="live-dot ping" aria-hidden="true"></span>
+        <span th:with="services=${#lists.size(map.services())}, connections=${#lists.size(map.connections())}"
+              th:text="|Seen in recorded requests · last ${ui.range().label()}: ${services} services, ${connections} ${connections == 1 ? 'connection' : 'connections'}|">Seen in recorded requests</span>
+      </div>
+    </div>
+    <div class="controls">
+      <nav class="segmented" aria-label="Time range">
+        <a th:each="preset : ${ui.ranges()}" th:href="@{${ui.rangeHref(here, preset, state.params())}}" th:text="${preset.label()}"
+           th:attr="aria-current=${ui.isSelected(preset)} ? 'true' : null">15m</a>
+      </nav>
+    </div>
+  </header>
+
+  <section class="card map-card" aria-label="Connections between services">
+    <div class="card-head">
+      <h2 class="card-title">Who calls whom</h2>
+      <nav class="segmented" aria-label="Views" th:if="${!empty}" th:classappend="${state.view().isEmpty()} ? 'auto'">
+        <a class="wide-default" th:href="@{${ui.href(here, state.as('map').params())}}" th:hx-get="@{${ui.href(part, state.as('map').params())}}"
+           data-pick="view:map" th:attr="aria-current=${state.view() == 'map'} ? 'true' : null">Map</a>
+        <a class="narrow-default" th:href="@{${ui.href(here, state.as('list').params())}}" th:hx-get="@{${ui.href(part, state.as('list').params())}}"
+           data-pick="view:list" th:attr="aria-current=${state.view() == 'list'} ? 'true' : null">List</a>
+      </nav>
+    </div>
+
+    <div class="map-bar" th:if="${!empty}" th:with="services=${map.services()}, failing=${map.failing()}">
+      <form method="get" th:if="${services.size() > 8}" th:action="@{${ui.path() + here}}" th:hx-get="@{${ui.path() + part}}" data-reveal>
+        <input type="hidden" name="range" th:value="${ui.range().label()}">
+        <input type="hidden" name="view" th:value="${state.view()}">
+        <label class="sr-only" for="map-search">Find a service</label>
+        <input class="input" id="map-search" name="name" list="map-services" placeholder="Find a service" autocomplete="off">
+        <datalist id="map-services"><option th:each="name : ${services}" th:value="${name}"></option></datalist>
+      </form>
+      <th:block th:if="${!failing.isEmpty()}" th:with="worst=${state.wholeMap().select(failing.get(0))}">
+        <a class="button" data-reveal th:unless="${failing.size() == 1 and state.selection().isConnection(failing.get(0))}"
+           th:href="@{${ui.href(here, worst.params())}}" th:hx-get="@{${ui.href(part, worst.params())}}"
+           th:text="${failing.size() == 1 ? 'Show the failing connection' : 'Show the worst of ' + failing.size() + ' failing connections'}">Show the failing connection</a>
+      </th:block>
+    </div>
+
+    <p class="focus-note" th:if="${state.focus() != null}">
+      <span>Only <strong th:text="${state.focus()}">orders</strong> and the services it is directly connected to.</span>
+      <a class="link" th:href="@{${ui.href(here, state.wholeMap().params())}}" th:hx-get="@{${ui.href(part, state.wholeMap().params())}}">Show the whole map</a>
+    </p>
+
+    <div class="map-room">
+      <p class="empty" th:if="${empty}">No request has gone from one service to another in this time.<br>Connections appear here by themselves as soon as one does.</p>
+
+      <div th:if="${!empty and state.showsMap()}" th:classappend="${state.view().isEmpty()} ? 'wide-only'">
+        <p class="map-legend">
+          <span><i></i>calls</span><span><i class="thick"></i>many calls</span><span><i class="bad"></i>5% errors or more</span><span><i class="box"></i>does not report to this Optic</span>
+        </p>
+        <div class="map-stage">
+          <div class="map" th:style="${diagram.style()}" th:data-width="${diagram.width()}" th:data-height="${diagram.height()}">
+            <svg th:width="${diagram.width()}" th:height="${diagram.height()}" aria-hidden="true">
+              <th:block th:each="line : ${diagram.lines()}"
+                        th:with="look=${(line.connection().isFailing() ? ' bad' : '') + (state.selection().highlights(line.connection()) ? ' sel' : '') + (line.faded() ? ' faded' : '')}">
+                <path class="con" th:classappend="${look}" th:d="${line.path()}" th:stroke-width="${line.thickness()}"></path>
+                <path class="tip" th:classappend="${look}" th:d="${line.arrow()}"></path>
+              </th:block>
+              <path class="con-hit" th:each="line : ${diagram.lines()}" th:d="${line.path()}"
+                    th:hx-get="@{${ui.href(part, state.toggle(line.connection()).params())}}"><title th:text="|${line.connection().caller()} calls ${line.connection().called()}|">orders calls payments</title></path>
+            </svg>
+            <a class="map-box" th:each="box : ${diagram.boxes()}" th:with="calls=${map.perMinute(box.name())}, failing=${map.isFailing(box.name())}"
+               th:style="${box.style()}" th:title="|${box.name()}${failing ? ', failing' : ''}|" th:data-pick="|service:${box.name()}|"
+               th:classappend="${(map.reports(box.name()) ? '' : ' out') + (failing ? ' bad' : '') + (box.faded() ? ' faded' : '')}"
+               th:attr="aria-current=${state.selection().isService(box.name())} ? 'true' : null"
+               th:href="@{${ui.href(here, state.toggle(box.name()).params())}}" th:hx-get="@{${ui.href(part, state.toggle(box.name()).params())}}">
+              <b th:text="${box.name()}">orders</b>
+              <small th:text="${map.into(box.name()).isEmpty() ? 'entry point' : fmt.rate(calls) + '/min' + (failing ? ' failing' : '')}">48/min</small>
+            </a>
+            <a class="con-label" th:each="label : ${diagram.labels()}" th:with="call=${label.connection()}"
+               th:style="${label.style()}" th:data-pick="|connection:${call.caller()}>${call.called()}|"
+               th:classappend="${(call.isFailing() ? ' bad' : '') + (state.selection().isConnection(call) ? ' sel' : '')}"
+               th:attr="aria-current=${state.selection().isConnection(call)} ? 'true' : null"
+               th:href="@{${ui.href(here, state.toggle(call).params())}}" th:hx-get="@{${ui.href(part, state.toggle(call).params())}}">
+              <span class="sr-only" th:text="|${call.caller()} calls ${call.called()}, |">orders calls payments, </span>
+              <th:block th:text="|${fmt.rate(call.perMinute())}/min|">48/min</th:block><br>
+              <th:block th:text="${call.isFailing() ? fmt.percent(call.errorRate()) + '% err' : fmt.duration(call.p50())}">24 ms</th:block>
+            </a>
+          </div>
+        </div>
+      </div>
+
+      <div class="table-wrap" th:if="${!empty and state.showsList()}" th:classappend="${state.view().isEmpty()} ? 'narrow-only'">
+        <table class="table map-list">
+          <thead>
+          <tr>
+            <th scope="col">Connection</th>
+            <th scope="col" class="num">Calls/min</th>
+            <th scope="col" class="num">Typical</th>
+            <th scope="col" class="num">Errors</th>
+            <th scope="col" class="num">Last call</th>
+          </tr>
+          </thead>
+          <tbody>
+          <tr th:each="call : ${shown.byImportance()}" th:classappend="${state.selection().highlights(call)} ? 'sel'">
+            <td><a class="link" th:data-pick="|connection:${call.caller()}>${call.called()}|"
+                   th:attr="aria-current=${state.selection().isConnection(call)} ? 'true' : null"
+                   th:href="@{${ui.href(here, state.toggle(call).params())}}" th:hx-get="@{${ui.href(part, state.toggle(call).params())}}"
+                   th:text="|${call.caller()} → ${call.called()}|">orders → payments</a></td>
+            <td class="num" th:text="${fmt.rate(call.perMinute())}">48</td>
+            <td class="num" th:text="${fmt.duration(call.p50())}">24 ms</td>
+            <td class="num" th:classappend="${call.isFailing()} ? 'hot'" th:text="|${fmt.percent(call.errorRate())}%|">0%</td>
+            <td class="num" th:text="|${fmt.elapsed(call.silence())} ago|">2s ago</td>
+          </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <details class="unconnected" th:with="names=${map.unconnected()}" th:if="${!map.unconnected().isEmpty()}">
+      <summary th:text="|${names.size()} ${names.size() == 1 ? 'service' : 'services'} without a call to or from another service|">2 services without a call</summary>
+      <p>These services report to this Optic, but no recorded request went between them and another service in this time. They may still be connected.</p>
+      <ul><li th:each="name : ${names}"><a th:href="@{${ui.serviceHref(name)}}" th:text="${name}">reports</a></li></ul>
+    </details>
+    <p class="card-note">Counts recorded requests only. A service that samples its requests shows fewer calls here than it makes.</p>
+  </section>
+
+  <th:block th:if="${!state.selection().isEmpty()}"><aside th:replace="~{optic/fragments/map-panel :: panel}"></aside></th:block>
+</div>
+</body>
+</html>

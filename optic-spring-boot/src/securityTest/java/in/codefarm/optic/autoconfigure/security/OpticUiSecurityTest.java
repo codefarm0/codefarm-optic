@@ -2,6 +2,8 @@ package in.codefarm.optic.autoconfigure.security;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.Nested;
@@ -10,6 +12,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 class OpticUiSecurityTest {
 
@@ -75,6 +78,32 @@ class OpticUiSecurityTest {
         void applicationChainDecides() throws Exception {
             mvc.perform(get("/optic")).andExpect(status().isUnauthorized());
             mvc.perform(get("/optic").with(user("dev").roles("USER"))).andExpect(status().isOk());
+        }
+    }
+
+    @Nested
+    @SpringBootTest(classes = SecuredApplication.class, properties = "optic.token=s3cret")
+    @AutoConfigureMockMvc
+    class ServicesSendDataWithoutLogin {
+
+        @Autowired
+        MockMvc mvc;
+
+        @Test
+        void theTokenDecidesAndNothingElse() throws Exception {
+            // 400: past security and the token check, and only then is the body found to be broken.
+            mvc.perform(ingest().header("Authorization", "Bearer s3cret"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(header().doesNotExist("Set-Cookie"));
+            mvc.perform(ingest().header("Authorization", "Bearer wrong")).andExpect(status().isUnauthorized());
+            mvc.perform(ingest().with(user("ops").roles("OPTIC"))).andExpect(status().isUnauthorized());
+        }
+
+        private static MockHttpServletRequestBuilder ingest() {
+            return post("/optic/api/ingest")
+                    .header("X-Optic-Protocol", "1")
+                    .contentType("application/json")
+                    .content("{}");
         }
     }
 }

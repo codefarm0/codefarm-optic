@@ -1,14 +1,18 @@
 package in.codefarm.optic.collect.buffer;
 
 import static in.codefarm.optic.testing.Fixtures.GET_ORDERS;
+import static in.codefarm.optic.testing.Fixtures.PAYMENTS;
 import static in.codefarm.optic.testing.Fixtures.T0;
+import static in.codefarm.optic.testing.Fixtures.from;
 import static in.codefarm.optic.testing.Fixtures.log;
 import static in.codefarm.optic.testing.Fixtures.span;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import in.codefarm.optic.instance.InstanceIdentity;
 import in.codefarm.optic.model.HttpBucket;
+import in.codefarm.optic.model.InstanceInfo;
 import in.codefarm.optic.model.LogLevel;
+import in.codefarm.optic.store.memory.InMemoryConnectionStore;
 import in.codefarm.optic.store.memory.InMemoryInstanceRegistry;
 import in.codefarm.optic.store.memory.InMemoryLogStore;
 import in.codefarm.optic.store.memory.InMemoryMetricStore;
@@ -20,8 +24,10 @@ import in.codefarm.optic.store.spi.TraceStore;
 import in.codefarm.optic.testing.MutableClock;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class SignalFlusherTest {
@@ -30,11 +36,14 @@ class SignalFlusherTest {
     private final SignalBuffer buffer = new SignalBuffer(100, 100, 100);
     private final InMemoryMetricStore metrics =
             new InMemoryMetricStore(clock, Duration.ofSeconds(10), Duration.ofHours(1), 100);
+    private final InMemoryConnectionStore connections =
+            new InMemoryConnectionStore(clock, Duration.ofSeconds(10), Duration.ofHours(1), 10);
     private final InMemoryTraceStore traces = new InMemoryTraceStore(clock, InMemoryTraceStore.Limits.defaults());
     private final InMemoryLogStore logs = new InMemoryLogStore(100);
-    private final InMemoryInstanceRegistry instances = new InMemoryInstanceRegistry(clock);
+    private final InMemoryInstanceRegistry instances = new InMemoryInstanceRegistry(clock, Duration.ofHours(1));
     private final InstanceIdentity identity = new InstanceIdentity("shop", "host-a", "1.0", T0);
     private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+    private final List<FlushBatch> received = new ArrayList<>();
 
     @Test
     void aggregatesHttpSignalsIntoBucketsPerEndpointAndTime() {
@@ -88,11 +97,14 @@ class SignalFlusherTest {
         List<String> hookCalls = new java.util.ArrayList<>();
         SignalFlusher flusher = new SignalFlusher(
                 buffer,
-                stores(traces),
+                sink(traces),
                 identity,
                 clock,
                 settings(),
-                List.of((now, id) -> hookCalls.add(id.key())),
+                List.of((now, id) -> {
+                    hookCalls.add(id.key());
+                    return List.of();
+                }),
                 registry);
         buffer.offer(new SpanSignal(span("t1", "s1", null, T0, 10)));
         buffer.offer(new LogSignal(log(T0, LogLevel.INFO, "hello", "t1")));
@@ -154,14 +166,97 @@ class SignalFlusherTest {
     }
 
     private SignalFlusher flusher(TraceStore traceStore) {
-        return new SignalFlusher(buffer, stores(traceStore), identity, clock, settings(), List.of(), registry);
+        return new SignalFlusher(buffer, sink(traceStore), identity, clock, settings(), List.of(), registry);
     }
 
-    private SignalStores stores(TraceStore traceStore) {
-        return new SignalStores(metrics, traceStore, logs, instances);
+    private SignalSink sink(TraceStore traceStore) {
+        return new StoreSink(
+                new SignalStores(metrics, traceStore, connections, logs, instances),
+                List.of(this::drainReceived),
+                registry);
     }
 
     private static SignalFlusher.Settings settings() {
         return new SignalFlusher.Settings(Duration.ofMinutes(10), Duration.ofSeconds(10));
+    }
+
+    private List<FlushBatch> drainReceived() {
+        List<FlushBatch> batches = List.copyOf(received);
+        received.clear();
+        return batches;
+    }
+
+    @Test
+    void storesBatchesReceivedFromOtherServices() {
+        received.add(new FlushBatch(
+                new InstanceInfo(PAYMENTS, null, clock.instant()),
+                List.of(),
+                List.of(),
+                List.of(from(PAYMENTS, span("t9", "s1", null, T0, 10))),
+                List.of()));
+
+        flusher(traces).flush();
+
+        assertThat(traces.findTrace("t9")).isPresent();
+        assertThat(instances.activeInstances(Duration.ofMinutes(1)))
+                .extracting(info -> info.id().application())
+                .containsExactlyInAnyOrder("shop", "payments");
+    }
+
+    @Test
+    void keepsSignalsWhileTheSinkIsBusyAndGivesUpOldHttpBuckets() {
+        var sink = new SwitchableSink();
+        var samples = new AtomicInteger();
+        var flusher = new SignalFlusher(
+                buffer,
+                sink,
+                identity,
+                clock,
+                settings(),
+                List.of((now, id) -> {
+                    samples.incrementAndGet();
+                    return List.of();
+                }),
+                registry);
+        buffer.offer(new HttpSignal(GET_ORDERS, 1_000_000, 200, null, T0.toEpochMilli()));
+        buffer.offer(new SpanSignal(span("t1", "s1", null, T0, 10)));
+        flusher.flush();
+        clock.advance(Duration.ofMinutes(4));
+        buffer.offer(new HttpSignal(GET_ORDERS, 1_000_000, 200, null, clock.millis()));
+        clock.advance(Duration.ofMinutes(2));
+        flusher.flush();
+
+        assertThat(buffer.size(SignalType.SPAN)).isEqualTo(1);
+        assertThat(samples).hasValue(0);
+        assertThat(flusher.expiredBuckets()).isEqualTo(1);
+
+        sink.ready = true;
+        flusher.flush();
+
+        assertThat(sink.batches).singleElement().satisfies(batch -> {
+            assertThat(batch.http()).hasSize(1);
+            assertThat(batch.spans()).hasSize(1);
+        });
+        assertThat(samples).hasValue(1);
+    }
+
+    private static final class SwitchableSink implements SignalSink {
+        private final List<FlushBatch> batches = new ArrayList<>();
+        private boolean ready;
+
+        @Override
+        public boolean isReady() {
+            return ready;
+        }
+
+        @Override
+        public void accept(FlushBatch batch) {
+            batches.add(batch);
+        }
+
+        @Override
+        public Duration prepareShutdown() {
+            return Duration.ZERO;
+        }
     }
 }

@@ -7,9 +7,9 @@ for every place the build differs from it, see [DECISIONS.md](DECISIONS.md).
 
 Optic runs **inside** your Spring Boot application. It listens to signals Spring already produces (Micrometer
 observations for HTTP requests, OpenTelemetry spans, Logback events, Micrometer meters), aggregates them in
-memory, and serves a dashboard at `/optic`. There is no agent, collector, database or second process. The
-price is that data is per instance and lives only as long as the JVM; the store SPI is built so shared stores
-can be added later without touching collectors or the UI.
+memory, and serves a dashboard at `/optic`. There is no agent, collector, database or second process. Several
+services can share one dashboard: one of them receives the data of the others. The price is that data lives only as
+long as that JVM; the store SPI is built so a database can be added later without touching collectors or the UI.
 
 ## Modules
 
@@ -34,7 +34,7 @@ graph LR
 |---|---|---|
 | `optic-core` | Domain records, histograms, store SPI and in-memory stores, collectors, query services, `OpticMetrics` API | Micrometer, OpenTelemetry SDK, Spring context/AOP. No Spring Web, no Boot. |
 | `optic-ui` | One controller per page, Thymeleaf templates, vendored HTMX, uPlot and fonts | `optic-core` query types only |
-| `optic-spring-boot` | Seven `@AutoConfiguration` classes, `OpticProperties`, the Spring MVC observation handler, security wiring | `optic-core`; `optic-ui`, Logback, AOP and Security as optional |
+| `optic-spring-boot` | Eight `@AutoConfiguration` classes, `OpticProperties`, the Spring MVC observation handler, security wiring | `optic-core`; `optic-ui`, Logback, AOP and Security as optional |
 | `optic-spring-boot-starter` | Nothing but dependencies: core, auto-config, UI, actuator, OpenTelemetry, Thymeleaf, AspectJ starters | — |
 | `optic-sample-app` | Orders/products/payments/cart shop with a load generator (`demo` profile) | the starter |
 
@@ -63,6 +63,7 @@ flowchart LR
     subgraph stores[Store SPI, in-memory in v1]
         ms[(MetricStore)]
         ts[(TraceStore)]
+        cs[(ConnectionStore)]
         ls[(LogStore)]
         ir[(InstanceRegistry)]
     end
@@ -95,6 +96,35 @@ flowchart LR
 5. **Render.** Controllers call one query service and render a template. HTMX re-fetches page fragments every
    3–10 seconds; uPlot draws charts from a small JSON API (`/optic/api/series`).
 
+## Several services
+
+A service with `optic.url` is a **sender**: it has the collectors, buffer and flusher, but no stores, queries or UI.
+Any other service is a **receiver**, whether something sends to it or not. The flusher is the same in both; only the
+`SignalSink` behind it differs.
+
+```mermaid
+flowchart LR
+    subgraph s[Sender, optic.url is set]
+        sb[(SignalBuffer)] --> sf[SignalFlusher] --> rs[RemoteSink<br/>JDK HttpClient]
+    end
+    subgraph r[Receiver]
+        ic[OpticIngestController<br/>checks access and size] --> iq[(IngestQueue<br/>bounded)] --> rf[SignalFlusher]
+        rb[(SignalBuffer)] --> rf
+        rf --> ss[StoreSink] --> st[(Stores)]
+    end
+    rs -- "POST /optic/api/ingest<br/>JSON, gzip" --> ic
+```
+
+- **Sending happens on the flusher thread,** never on a request thread. One batch is in flight at a time; until it is
+  accepted, data waits in the bounded buffer.
+- **A repeated batch counts once:** the receiver remembers the last sequence number of each sender.
+- **Calls between services are counted when spans arrive,** in a `ConnectionStore` next to the trace store: traces are
+  evicted too soon to draw the service map from them. It pairs both ends of a call, in either order.
+- **Stores still have one writer,** because received batches wait in a queue for the receiver's flusher.
+- **Clocks differ between machines.** `ClockAlignment` moves a called service into the call that reached it when a trace
+  is shown; stored times stay as they are.
+- The wire format (`collect.remote.WireBatch`) is separate from the model and has a version of its own.
+
 ## The signal sources
 
 | Signal | Hook into Spring | What is kept | Notes |
@@ -119,7 +149,8 @@ flowchart LR
     t --> w[Waterfall view]
 ```
 
-The server renders the finished diagram; `optic.js` only moves a dot along it. The page therefore works without
+The server renders the finished diagram for the width the browser reports and for the services that are open. `optic.js`
+asks for a new one when either changes, and moves a dot along it. The page therefore works without
 JavaScript, and nothing plays by itself when the reader prefers reduced motion.
 
 ## Layering inside `optic-core`
@@ -143,12 +174,13 @@ interfaces and nothing else changes.
 
 | Class | Turns on when | Registers |
 |---|---|---|
-| `OpticCoreAutoConfiguration` | `optic.enabled` (default true) | stores, buffer, flusher (`SmartLifecycle`), instance identity, query services, self-metrics, startup report |
+| `OpticCoreAutoConfiguration` | `optic.enabled` (default true) | buffer, flusher (`SmartLifecycle`), instance identity, self-metrics, startup report; stores and query services, or `RemoteSink` with `optic.url` |
 | `OpticHttpAutoConfiguration` | servlet web app + `optic.http.enabled` | observation handler and predicate |
 | `OpticTracingAutoConfiguration` | OpenTelemetry SDK present + `optic.traces.enabled` | `OpticSpanExporter`; the trace ID response filter if `optic.traces.response-header` is set |
 | `OpticComponentAutoConfiguration` | tracing and AOP present + `optic.traces.components.enabled` | component interceptor and its advisor, context propagation for `@Async` |
 | `OpticLoggingAutoConfiguration` | Logback present + `optic.logs.enabled` | appender installer |
 | `OpticBusinessAutoConfiguration` | `optic.business.enabled` | `OpticMetrics`, meter sampler, one AOP advisor if YAML rules exist |
+| `OpticIngestAutoConfiguration` | servlet web app + `optic.ingest.enabled`, no `optic.url` | endpoint for other services, its access rules, ingest metrics |
 | `OpticUiAutoConfiguration` | servlet app + Thymeleaf + `optic.ui.access != DISABLED` | controllers under `optic.ui.path`, asset handler, access control |
 
 - Every bean is declared with `@Bean` and is `@ConditionalOnMissingBean`, so an application can replace any of
@@ -179,7 +211,7 @@ interfaces and nothing else changes.
 
 ## Extension points for v2
 
-- `optic.store.type=redis|jdbc`: new modules implementing `MetricStore`, `TraceStore`, `LogStore`,
+- `optic.store.type=redis|jdbc`: new modules implementing `MetricStore`, `TraceStore`, `ConnectionStore`, `LogStore`,
   `InstanceRegistry`. Every record already carries an `InstanceId`, and every query already takes an instance filter.
 - Standalone `optic-server`: `optic-ui` + query layer + a shared store, with no collectors.
-- Multi-instance views: the instance selector and `InstanceRegistry` already handle lists.
+- Growing past one receiver means replacing the receiver only; `optic.url` and the wire protocol stay (LLD §20.1).

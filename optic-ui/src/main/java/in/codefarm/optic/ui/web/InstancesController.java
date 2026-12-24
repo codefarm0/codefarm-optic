@@ -30,7 +30,7 @@ public class InstancesController {
     }
 
     private void addRows(Model model) {
-        model.addAttribute("rows", instances.list());
+        model.addAttribute("rows", instances.known());
         model.addAttribute("now", clock.instant());
     }
 }

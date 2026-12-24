@@ -5,6 +5,7 @@ import in.codefarm.optic.query.TraceQuery;
 import in.codefarm.optic.query.TraceView;
 import in.codefarm.optic.ui.view.UiContext;
 import jakarta.servlet.http.HttpServletResponse;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.Optional;
@@ -28,9 +29,11 @@ public class TracesController {
     private static final Pattern TRACE_ID = Pattern.compile("[0-9a-f]{32}");
 
     private final TraceQuery traces;
+    private final Clock clock;
 
-    public TracesController(TraceQuery traces) {
+    public TracesController(TraceQuery traces, Clock clock) {
         this.traces = traces;
+        this.clock = clock;
     }
 
     @GetMapping("/traces")
@@ -69,7 +72,7 @@ public class TracesController {
             @PathVariable String traceId,
             @RequestParam(name = "span", required = false) @Nullable String spanId,
             @RequestParam(name = "view", defaultValue = "") String view,
-            @RequestParam(name = "all", defaultValue = "false") boolean all,
+            @ModelAttribute FlowRequest diagram,
             HttpServletResponse response,
             Model model) {
         Optional<TraceView> trace = traces.detail(traceId);
@@ -79,15 +82,38 @@ public class TracesController {
             return "optic/trace-missing";
         }
         model.addAttribute("trace", trace.get());
-        model.addAttribute("selected", trace.get().selected(spanId));
+        model.addAttribute("arriving", trace.get().isArriving(clock.instant()));
         model.addAttribute("span", spanId);
         // Empty: the page holds Flow and Steps, and CSS shows the one that fits the screen.
         String shown = VIEWS.contains(view) ? view : "";
         model.addAttribute("view", shown);
         if (shown.isEmpty() || shown.equals(FLOW)) {
-            model.addAttribute("flow", trace.get().path().flow(all));
+            model.addAttribute("selected", trace.get().selectedInFlow(spanId));
+            model.addAttribute("flow", trace.get().path().flow(diagram.options()));
+        } else {
+            model.addAttribute("selected", trace.get().selected(spanId));
         }
         return "optic/trace";
+    }
+
+    /** The diagram alone, drawn for the width the browser reports. */
+    @GetMapping("/fragments/flow")
+    public String flow(
+            @RequestParam("traceId") String traceId,
+            @RequestParam(name = "spanId", required = false) @Nullable String spanId,
+            @ModelAttribute FlowRequest diagram,
+            HttpServletResponse response,
+            Model model) {
+        Optional<TraceView> trace = traces.detail(traceId);
+        if (trace.isEmpty()) {
+            response.setStatus(HttpServletResponse.SC_NOT_FOUND);
+            return "optic/trace-missing :: missing";
+        }
+        model.addAttribute("trace", trace.get());
+        model.addAttribute("selected", trace.get().selectedInFlow(spanId));
+        model.addAttribute("view", FLOW);
+        model.addAttribute("flow", trace.get().path().flow(diagram.options()));
+        return "optic/fragments/path :: flow";
     }
 
     @GetMapping("/fragments/span")

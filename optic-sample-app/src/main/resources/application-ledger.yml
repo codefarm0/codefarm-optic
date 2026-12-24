@@ -1,0 +1,8 @@
+# Three-service demo, service 3 of 3: books payments. Has no dashboard; it sends its data to the orders service.
+spring:
+  application:
+    name: ledger
+server:
+  port: 8182
+optic:
+  url: http://localhost:8080/optic

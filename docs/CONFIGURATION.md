@@ -19,30 +19,34 @@ nothing. Your IDE autocompletes these properties from the generated configuratio
 | `optic.flush-interval` | `2s` | Time between two flushes of buffered signals to the stores. |
 | `optic.http.enabled` | `true` | Whether HTTP server requests are measured. |
 | `optic.http.exclude-actuator` | `true` | Whether requests to actuator endpoints are excluded. |
+| `optic.ingest.enabled` | `true` | Whether this Optic accepts data from services whose optic.url points to it. |
 | `optic.logs.buffer-size` | `10000` | Number of most recent log records kept. |
 | `optic.logs.enabled` | `true` | Whether log events are captured. |
 | `optic.logs.mdc-span-id-key` | `spanId` | MDC key holding the span id. |
 | `optic.logs.mdc-trace-id-key` | `traceId` | MDC key holding the trace id. |
 | `optic.logs.min-level` | `INFO` | Lowest level captured. |
 | `optic.metrics.enabled` | `true` | Whether metrics are collected. |
+| `optic.metrics.max-connections` | `500` | Maximum number of connections between services shown on the service map. |
 | `optic.metrics.max-series` | `500` | Maximum number of stored series (endpoint or business metric per instance). |
 | `optic.metrics.resolution` | `10s` | Size of one time bucket; at least 1s. |
 | `optic.metrics.retention` | `1h` | How long buckets are kept; at least the resolution. |
 | `optic.redact.attribute-patterns` | `(?i).*(password|secret|token|authorization|cookie).*` | Regular expression; span attributes whose key matches are replaced with "***". |
 | `optic.store.type` | `MEMORY` | Store implementation. |
+| `optic.token` |  | Shared secret between services and the Optic they send to; use the same value on both sides. |
 | `optic.traces.components.enabled` | `true` | Whether calls to application components are recorded as spans. |
 | `optic.traces.components.max-per-trace` | `100` | Maximum number of component spans recorded per trace; kept below max-spans-per-trace. |
 | `optic.traces.components.packages` |  | Comma-separated list of packages whose components are recorded; the application's own packages when empty. |
 | `optic.traces.enabled` | `true` | Whether finished spans are captured. |
 | `optic.traces.keep-errors` | `200` | Number of most recent error traces kept in addition to recent traces. |
 | `optic.traces.keep-slowest` | `50` | Number of slowest traces kept in addition to recent traces. |
-| `optic.traces.max-spans-per-trace` | `200` | Maximum number of spans kept per trace. |
+| `optic.traces.max-spans-per-trace` | `200` | Maximum number of spans kept per trace and service. |
 | `optic.traces.max-traces` | `1000` | Maximum number of recent traces kept. |
 | `optic.traces.response-header` |  | Response header that carries the trace id, for example "X-Trace-Id"; no header when unset. |
 | `optic.ui.access` | `LOCALHOST` | Who may open the UI. |
 | `optic.ui.enabled` | `true` | Whether the UI is served. |
 | `optic.ui.path` | `/optic` | Base path of the UI; must start with "/". |
 | `optic.ui.role` | `OPTIC` | Role required when access is "role". |
+| `optic.url` |  | Address of the Optic that receives this service's data, for example "http://localhost:8080/optic"; this service then runs no dashboard of its own. |
 
 ### Business metric rules (`optic.business.metrics[]`)
 
@@ -128,6 +132,50 @@ optic:
 - HTTP client calls are shown as network calls when the client is built from Boot's `RestClient.Builder`; a plain
   `RestClient.create()` is not seen. Database calls have no span, so their time counts as time inside your application.
 
+### One Optic for several services
+
+One service runs Optic. Every other service names it and then has no dashboard and stores nothing itself:
+
+```yaml
+# every service except the one with the dashboard
+spring:
+  application:
+    name: payments                        # the name shown in Optic
+optic:
+  url: http://localhost:8080/optic
+```
+
+The service without `optic.url` needs no configuration. It accepts data from the same machine, and shows a service
+selector, a Services page and a Service map as soon as a second service reports.
+
+**From another machine or a container** both sides need the same token. Containers count as other machines, also with
+Docker Compose:
+
+```yaml
+optic:
+  token: ${OPTIC_TOKEN}
+```
+
+Use HTTPS when the data crosses a network you don't trust. `optic.ingest.enabled=false` refuses data from other
+services altogether.
+
+What to know:
+
+- **Starting order doesn't matter.** A service that can't reach Optic keeps working. It holds its data until its buffers
+  are full, which it then drops and counts (`optic.buffer.dropped`). HTTP metrics are kept for 5 minutes.
+- **Restarting the service with the dashboard loses the history of all services,** because data is kept in memory.
+- **One trace across services** needs callers that use Boot's `RestClient.Builder` (add
+  `spring-boot-starter-restclient`). `RestClient.create()` doesn't pass the trace ID on.
+- **Traces take up to 10 seconds to be complete:** OpenTelemetry holds spans for up to 5 seconds, then both sides flush.
+- **The first service decides about sampling.** If it doesn't sample a request, no service records it.
+- **Limits are shared.** `optic.metrics.max-series`, `optic.metrics.max-connections`, `optic.traces.max-traces` and `optic.logs.buffer-size` on the
+  service with the dashboard hold the data of all services: raise them, and its heap, when you connect many.
+- **Settings stay with each service,** for example the captured log level and the redaction patterns, which apply before
+  data is sent. If a service uses a larger `optic.metrics.resolution`, its charts are that much coarser; the Instances
+  page shows the size.
+- **Upgrade the service with the dashboard first.** It understands older senders, not newer ones.
+- **It is meant for a development machine or a small group of services,** not for hundreds.
+
 ### Finding a trace by its ID
 
 Paste a trace ID from a log line into "Open a trace by ID" on the Traces page. To give callers the ID, name a header:
@@ -183,12 +231,13 @@ if every trace reaches the 100-component limit, the total is about **130 MB**. O
 | Store | Formula | Defaults |
 |---|---|---|
 | Metrics | `series × (retention / resolution) × ~250 B` | 500 series × 360 slots × 250 B ≈ **45 MB** when the series cap is full; a 30-endpoint app ≈ **3 MB** |
+| Connections | `connections × (retention / resolution) × ~300 B`, plus calls waiting for the other side | three services: < 1 MB; 60 connections called all the time ≈ **6 MB**; about **55 MB** more if 500 connections are |
 | Traces | `(max-traces + keep-errors + keep-slowest) × spans per trace × ~600 B` | ~1,000 traces × ~20 spans × 600 B ≈ **12 MB**; ≈ **76 MB** if every trace reaches the 100-component limit (component spans are smaller, about 350 B, so this is an upper estimate) |
 | Logs | `buffer-size × ~600 B` | 10,000 × 600 B ≈ **6 MB** |
 | Buffers | `capacity × ~150 B` while waiting for the next flush (normally almost empty) | < 1 MB in steady state; a completely full span buffer briefly holds 40,000 × ~600 B ≈ **24 MB** |
 
 When a cap is reached Optic drops new data and counts it instead of growing: watch `optic.buffer.dropped`,
-`optic.store.series.dropped` and `optic.store.spans.dropped` (all tagged `optic.internal=true`).
+`optic.store.series.dropped`, `optic.store.connections.dropped` and `optic.store.spans.dropped` (all tagged `optic.internal=true`).
 
 ## Optic's own metrics
 
@@ -199,8 +248,12 @@ When a cap is reached Optic drops new data and counts it instead of growing: wat
 | `optic.flush.duration` | Time taken by one flush. |
 | `optic.store.write.failures{store}` | Failed store writes (data dropped, application unaffected). |
 | `optic.store.series` / `optic.store.series.dropped` | Metric series stored / rejected by `optic.metrics.max-series`. |
+| `optic.store.connections` / `optic.store.connections.dropped` | Connections between services stored / calls not counted because of `optic.metrics.max-connections`. |
 | `optic.store.traces` / `optic.store.spans.dropped` | Traces kept / spans dropped by `optic.traces.max-spans-per-trace`. |
 | `optic.components.dropped` | Component calls not recorded because the trace reached `optic.traces.components.max-per-trace`. |
 | `optic.components.failures` | Component calls not recorded because of an error (application unaffected). |
 | `optic.store.logs` | Log records kept. |
+| `optic.remote.sent` / `optic.remote.failures` / `optic.remote.dropped` | With `optic.url`: records delivered / failed attempts, including ones repeated later / records refused or too old. |
+| `optic.ingest.batches{outcome}` | Batches from other services, `accepted` or `refused`. |
+| `optic.ingest.records.rejected` | Records from other services left out because they were invalid, too old or in the future. |
 | `optic.business.eval.failures{metric}` | SpEL evaluation failures in config-driven business metrics. |

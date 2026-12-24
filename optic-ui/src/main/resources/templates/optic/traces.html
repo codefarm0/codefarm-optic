@@ -15,6 +15,7 @@
 
   <form class="card filters find" method="get" th:action="@{${ui.path() + '/traces'}}" aria-label="Open a trace by ID">
     <input type="hidden" name="range" th:value="${ui.range().label()}">
+    <input type="hidden" name="service" th:if="${ui.service() != null}" th:value="${ui.service()}">
     <input type="hidden" name="instance" th:if="${ui.instance() != null}" th:value="${ui.instance()}">
     <label for="traceId">Open a trace by ID</label>
     <input id="traceId" name="traceId" class="input" placeholder="4bf92f3577b34da6a3ce929d0e0e4736" autocomplete="off" spellcheck="false"
@@ -25,6 +26,7 @@
 
   <form class="card filters" method="get" th:action="@{${ui.path() + '/traces'}}" aria-label="Trace filters">
     <input type="hidden" name="range" th:value="${ui.range().label()}">
+    <input type="hidden" name="service" th:if="${ui.service() != null}" th:value="${ui.service()}">
     <input type="hidden" name="instance" th:if="${ui.instance() != null}" th:value="${ui.instance()}">
     <label class="sr-only" for="route">Route</label>
     <select id="route" name="route" class="select">
@@ -58,7 +60,7 @@
           <td class="mono" th:text="${fmt.timeMillis(row.start())}">time</td>
           <td>
             <a class="endpoint" th:href="@{${ui.traceHref(row.traceId())}}" th:text="${row.rootName()}">root</a>
-            <div class="muted mono" th:text="${fmt.shortId(row.traceId())}">id</div>
+            <div class="muted"><span class="mono" th:text="${fmt.shortId(row.traceId())}">id</span><span th:if="${ui.hasManyServices()}" th:text="| · ${#strings.listJoin(row.services(), ' → ')}|"> · service</span></div>
           </td>
           <td class="num" th:classappend="${row.error()} ? 'hot'" th:text="${fmt.duration(row.duration())}">0 ms</td>
           <td class="load"><div class="track thin"><span class="fill" th:classappend="${row.error()} ? 'warning'"

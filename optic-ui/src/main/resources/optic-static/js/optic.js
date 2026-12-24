@@ -3,8 +3,6 @@
 (function () {
   "use strict";
 
-  document.documentElement.classList.add("js");
-
   var AXIS = "#5B6478";
   var GRID = "#EEF1F7";
 
@@ -175,7 +173,13 @@
   var NETWORK_CALL_MS = 1000;
   var NETWORK_RETURN_MS = 600;
   var EDGE_MS = 600;
-  var MIN_FLOW_SCALE = 0.82;
+  // More than a scrollbar, which could otherwise come and go with every redraw.
+  var MIN_FLOW_GROWTH = 20;
+  var RESIZE_PAUSE_MS = 150;
+  var playNextFlow = true;
+  var selectedSpan = "";
+  var servicesChosen = false;
+  var requestedRoom = 0;
 
   function readHops(flow) {
     var items = Array.prototype.slice.call(flow.querySelectorAll(".flow-hops li"));
@@ -194,7 +198,7 @@
       return {
         wire: flow.querySelector('path[data-id="' + id + '"]'),
         label: flow.querySelector('[data-label="' + id + '"]'),
-        target: last ? flow.querySelector('[data-id="end"]') : node && flow.querySelector('.node[data-id="' + node + '"]'),
+        target: last ? flow.querySelector('[data-id="end"]') : node && flow.querySelector('.node[data-id="' + node + '"], .svc[data-id="' + node + '"]'),
         back: back,
         network: network,
         failed: item.getAttribute("data-failed") === "true",
@@ -206,7 +210,7 @@
 
   function initFlow(view) {
     var flow = view.querySelector(".flow");
-    var bar = view.querySelector(".flow-bar");
+    var stage = flow.parentElement;
     var replay = view.querySelector("[data-flow-replay]");
     var pause = view.querySelector("[data-flow-pause]");
     var caption = view.querySelector(".flow-caption");
@@ -219,15 +223,55 @@
     var progress = 0;
     var previous = 0;
 
-    function fit() {
-      var room = flow.parentElement.clientWidth - 16;
-      if (room <= 0) {
-        return;
+    function room() {
+      return Math.floor(stage.clientWidth - 8);
+    }
+
+    /* The last resort for very small screens. */
+    function shrink() {
+      var scale = Math.min(1, room() / width);
+      flow.style.transform = scale < 1 ? "scale(" + scale + ")" : "";
+      stage.style.height = scale < 1 ? height * scale + 8 + "px" : "";
+    }
+
+    /* Whether the server should draw the diagram again for the width of the page. */
+    function needsRedraw() {
+      var drawnFor = Number(view.getAttribute("data-room"));
+      // The server limits the width, so the diagram may be drawn for another one than requested.
+      if (room() <= 0 || room() === drawnFor || room() === requestedRoom) {
+        return false;
       }
-      var scale = Math.min(1, Math.max(MIN_FLOW_SCALE, room / width));
-      flow.style.transform = "scale(" + scale + ")";
-      flow.style.marginRight = -(1 - scale) * width + "px";
-      flow.style.marginBottom = -(1 - scale) * height + "px";
+      return room() < drawnFor
+        ? width > room() || view.getAttribute("data-cramped") === "true"
+        : view.getAttribute("data-cramped") === "true" && room() - drawnFor > MIN_FLOW_GROWTH;
+    }
+
+    function redraw(play) {
+      playNextFlow = play;
+      htmx.ajax("GET", view.getAttribute("data-fragment"), { source: view, target: view, swap: "outerHTML" });
+    }
+
+    function watchWidth() {
+      var timer = 0;
+      var last = stage.clientWidth;
+      var observer = new ResizeObserver(function () {
+        if (!document.body.contains(view)) {
+          observer.disconnect();
+          return;
+        }
+        if (stage.clientWidth === last || stage.clientWidth === 0) {
+          return;
+        }
+        last = stage.clientWidth;
+        shrink();
+        clearTimeout(timer);
+        timer = setTimeout(function () {
+          if (document.body.contains(view) && needsRedraw()) {
+            redraw(flow.classList.contains("playing"));
+          }
+        }, RESIZE_PAUSE_MS);
+      });
+      observer.observe(stage);
     }
 
     function highlight(element) {
@@ -315,16 +359,19 @@
       }
     });
     replay.addEventListener("click", begin);
-    bar.hidden = false;
-    fit();
-    window.addEventListener("resize", fit);
-
-    var visible = flow.offsetParent !== null;
-    if (visible && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      begin();
-    } else {
-      caption.textContent = "Calls of one step read from top to bottom. Select a step for details.";
+    replay.hidden = false;
+    caption.textContent = "Select a service, a line between services or a step for details.";
+    watchWidth();
+    if (playNextFlow && needsRedraw()) {
+      view.classList.add("refitting");
+      redraw(true);
+      return;
     }
+    shrink();
+    if (playNextFlow && flow.offsetParent !== null && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      begin();
+    }
+    playNextFlow = false;
   }
 
   function initFlows(root) {
@@ -344,7 +391,199 @@
     });
   }
 
+  /* ---------- Service map: drawn by the server for the width of the page ---------- */
+
+  var MIN_MAP_CHANGE = 20;
+  var requestedMapRoom = 0;
+  var mapChosen = false;
+  var revealSelection = false;
+  var focusedPick = "";
+  var unconnectedOpen = false;
+
+  function mapRoom(page) {
+    return Math.floor(page.querySelector(".map-room").clientWidth);
+  }
+
+  function redrawMap(page) {
+    htmx.ajax("GET", page.getAttribute("data-fragment"), { source: page, target: page, swap: "outerHTML" });
+  }
+
+  /* The last resort for very small screens. */
+  function shrinkMap(page) {
+    var map = page.querySelector(".map");
+    if (!map || !map.offsetParent) {
+      return;
+    }
+    var scale = Math.min(1, mapRoom(page) / Number(map.getAttribute("data-width")));
+    map.style.transform = scale < 1 ? "scale(" + scale + ")" : "";
+    map.parentElement.style.height = scale < 1 ? Number(map.getAttribute("data-height")) * scale + 12 + "px" : "";
+  }
+
+  function mapNeedsRedraw(page) {
+    var map = page.querySelector(".map");
+    var room = mapRoom(page);
+    // The server limits the width, so the map may be drawn for another one than requested.
+    if (!map || !map.offsetParent || room <= 0 || room === requestedMapRoom) {
+      return false;
+    }
+    // Small growth is ignored: a scrollbar could otherwise come and go with every redraw.
+    return room < Number(map.getAttribute("data-width")) || Math.abs(room - Number(page.getAttribute("data-room"))) > MIN_MAP_CHANGE;
+  }
+
+  function initMap(page) {
+    var timer = 0;
+    var last = mapRoom(page);
+    new ResizeObserver(function (entries, observer) {
+      if (!document.body.contains(page)) {
+        observer.disconnect();
+        return;
+      }
+      if (mapRoom(page) === last) {
+        return;
+      }
+      last = mapRoom(page);
+      shrinkMap(page);
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        if (document.body.contains(page) && mapNeedsRedraw(page)) {
+          redrawMap(page);
+        }
+      }, RESIZE_PAUSE_MS);
+    }).observe(page.querySelector(".map-room"));
+    shrinkMap(page);
+    if (mapNeedsRedraw(page)) {
+      redrawMap(page);
+    }
+  }
+
+  function initMaps(root) {
+    var page = document.getElementById("service-map");
+    if (page && !page._opticInit && (root === document || root.contains(page))) {
+      page._opticInit = true;
+      initMap(page);
+    }
+  }
+
+  function closeMapDetails() {
+    var close = document.querySelector("#service-map .map-panel .close");
+    if (close) {
+      close.click();
+    }
+  }
+
+  function firstVisible(elements) {
+    return Array.prototype.find.call(elements, function (el) {
+      return el.offsetParent !== null;
+    });
+  }
+
+  function rememberMap(page) {
+    var active = document.activeElement;
+    var unconnected = page.querySelector(".unconnected");
+    focusedPick = page.contains(active) ? active.getAttribute("data-pick") : "";
+    unconnectedOpen = Boolean(unconnected && unconnected.open);
+  }
+
+  function restoreMap(page) {
+    var unconnected = page.querySelector(".unconnected");
+    if (unconnected) {
+      unconnected.open = unconnectedOpen;
+    }
+    var focused = focusedPick && firstVisible(page.querySelectorAll('[data-pick="' + CSS.escape(focusedPick) + '"]'));
+    if (focused) {
+      focused.focus({ preventScroll: true });
+    }
+    // A reload or a shared link shows the same selection.
+    if (mapChosen) {
+      history.replaceState(history.state, "", page.getAttribute("data-url"));
+    }
+    if (revealSelection) {
+      var selected = firstVisible(page.querySelectorAll('.map-box[aria-current="true"], .con-label.sel, tr.sel'));
+      var calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (selected) {
+        selected.scrollIntoView({ block: "nearest", behavior: calm ? "auto" : "smooth" });
+      }
+    }
+    revealSelection = false;
+  }
+
+  document.addEventListener("input", function (event) {
+    var search = event.target;
+    if (search.id !== "map-search") {
+      return;
+    }
+    var known = Array.prototype.some.call(search.list.options, function (option) {
+      return option.value === search.value.trim();
+    });
+    if (known) {
+      search.blur();
+      search.form.requestSubmit();
+    }
+  });
+
+  document.addEventListener("click", function (event) {
+    if (event.target.closest && event.target.closest(".map-stage") && !event.target.closest("[hx-get]")) {
+      closeMapDetails();
+    }
+  });
+
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") {
+      closeMapDetails();
+    }
+  });
+
+  document.addEventListener("htmx:configRequest", function (event) {
+    var page = event.detail.target;
+    if (!page || page.id !== "service-map") {
+      return;
+    }
+    var elt = event.detail.elt;
+    mapChosen = elt !== page && !elt.hasAttribute("hx-trigger");
+    revealSelection = elt.hasAttribute("data-reveal");
+    requestedMapRoom = mapRoom(page);
+    event.detail.parameters.width = requestedMapRoom;
+  });
+
+  document.addEventListener("htmx:beforeSwap", function (event) {
+    if (event.detail.target.id === "service-map") {
+      rememberMap(event.detail.target);
+    }
+  });
+
+  /* ---------- Menu: menu.js applies the remembered state before the page is painted ---------- */
+
+  function describeMenu(button) {
+    var closed = document.documentElement.classList.contains("menu-closed");
+    var label = closed ? "Show menu" : "Hide menu";
+    button.setAttribute("aria-expanded", String(!closed));
+    button.setAttribute("aria-label", label);
+    button.title = closed ? "" : label;
+    if (closed) {
+      button.setAttribute("data-name", label);
+    } else {
+      button.removeAttribute("data-name");
+    }
+  }
+
+  function initMenu(root) {
+    root.querySelectorAll(".menu-toggle").forEach(function (button) {
+      describeMenu(button);
+      button.addEventListener("click", function () {
+        var closed = document.documentElement.classList.toggle("menu-closed");
+        describeMenu(button);
+        try {
+          localStorage.setItem("optic-menu", closed ? "closed" : "open");
+        } catch (e) {
+          // Storage can be blocked; the choice then lasts for this page only.
+        }
+      });
+    });
+  }
+
   function init(root) {
+    initMenu(root);
+    initMaps(root);
     initFlows(root);
     markDefaultView(root);
     initCharts(root);
@@ -372,15 +611,53 @@
     var span = event.target.closest && event.target.closest("[data-span]");
     if (span) {
       var selected = span.getAttribute("data-span");
-      span.closest(".request-path").querySelectorAll("[data-span]").forEach(function (el) {
+      selectedSpan = selected;
+      openServiceOf(span);
+      document.querySelectorAll(".request-path [data-span]").forEach(function (el) {
         el.setAttribute("aria-pressed", String(el.getAttribute("data-span") === selected));
       });
     }
   });
 
+  /* A link in the details can lead to a step of a closed service. */
+  function openServiceOf(link) {
+    var service = link.getAttribute("data-service");
+    var flow = document.querySelector(".flow");
+    if (service && flow && !flow.querySelector('[data-span="' + link.getAttribute("data-span") + '"]')) {
+      var toggle = flow.querySelector('[data-toggle="' + service + '"][aria-expanded="false"]');
+      if (toggle) {
+        toggle.click();
+      }
+    }
+  }
+
+  /* The diagram is drawn for the width of the page and keeps what is selected in the browser. */
+  document.addEventListener("htmx:configRequest", function (event) {
+    var view = event.detail.target;
+    if (!view || view.id !== "flow-view") {
+      return;
+    }
+    // Redrawing for another width is not a choice of the user and leaves the address alone.
+    servicesChosen = event.detail.elt !== view;
+    requestedRoom = Math.floor(view.querySelector(".flow-stage").clientWidth - 8);
+    event.detail.parameters.width = requestedRoom;
+    var selected = selectedSpan || view.querySelector('[data-span][aria-pressed="true"]');
+    if (selected) {
+      event.detail.parameters.spanId = selectedSpan || selected.getAttribute("data-span");
+    }
+  });
+
+  document.addEventListener("htmx:afterRequest", function (event) {
+    var view = event.detail.target;
+    if (view && view.classList) {
+      view.classList.remove("refitting");
+    }
+  });
+
   document.addEventListener("htmx:beforeRequest", function (event) {
     var elt = event.detail && event.detail.elt;
-    if (elt && elt.closest && elt.closest("[data-paused]") && elt.hasAttribute("hx-trigger")) {
+    var searching = document.activeElement && document.activeElement.id === "map-search";
+    if (elt && elt.closest && (elt.closest("[data-paused]") || searching) && elt.hasAttribute("hx-trigger")) {
       event.preventDefault();
     }
   });
@@ -391,7 +668,17 @@
     var swapped = (id && document.getElementById(id)) || target;
     if (swapped && swapped.classList) {
       swapped.classList.add("refreshed");
+      if (id === "flow-view") {
+        // A reload or a shared link shows the same services open.
+        if (servicesChosen) {
+          history.replaceState(history.state, "", swapped.getAttribute("data-url"));
+        }
+        initFlows(swapped.parentElement);
+      }
       init(swapped);
+      if (id === "service-map") {
+        restoreMap(swapped);
+      }
     }
   });
 

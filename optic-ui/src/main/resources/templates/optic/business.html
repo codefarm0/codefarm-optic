@@ -29,13 +29,14 @@
     <div class="card-head">
       <h2 class="card-title mono" th:text="${selected.name()}">metric</h2>
       <span class="card-note" th:switch="${selected.type().name()}">
+        <th:block th:if="${ui.hasManyServices()}" th:text="|${selected.service()} · |">service</th:block>
         <th:block th:case="'COUNTER'">count per step</th:block>
         <th:block th:case="'GAUGE'">value per step</th:block>
         <th:block th:case="'TIMER'">p95 per step</th:block>
       </span>
     </div>
     <div class="chart" role="img" th:aria-label="|${selected.name()} over the last ${ui.range().label()}|" data-refresh="10"
-         th:data-series-url="@{${ui.businessSeriesHref(selected.name(), selected.type().name() == 'TIMER' ? 'ms' : '')}}">
+         th:data-series-url="@{${ui.businessSeriesHref(selected, selected.type().name() == 'TIMER' ? 'ms' : '')}}">
       <div class="chart-empty" hidden>No samples in this range yet</div>
     </div>
   </section>

@@ -187,19 +187,23 @@ public final class InMemoryTraceStore implements TraceStore {
     }
 
     private static boolean matches(TraceSummary summary, TraceSearch search) {
-        return search.instances().matches(summary.instance())
+        return summary.requests().stream().anyMatch(request -> matches(request, search))
                 && !summary.start().isBefore(search.from())
                 && summary.start().isBefore(search.to())
-                && (search.route() == null || search.route().equals(summary.route()))
                 && (search.minDuration() == null || summary.duration().compareTo(search.minDuration()) >= 0)
                 && (!search.errorsOnly() || summary.isError());
+    }
+
+    private static boolean matches(TraceSummary.Request request, TraceSearch search) {
+        return search.instances().matches(request.instance())
+                && (search.route() == null || search.route().equals(request.route()));
     }
 
     /**
      * Capacity limits.
      *
      * @param maxTraces most recent traces kept
-     * @param maxSpansPerTrace spans kept per trace
+     * @param maxSpansPerTrace spans kept per trace and application
      * @param keepErrors most recent error traces kept beyond {@code maxTraces}
      * @param keepSlowest slowest traces kept beyond {@code maxTraces}
      * @param reservoirRetention how long error and slow traces are kept

@@ -1,5 +1,6 @@
 package in.codefarm.optic.autoconfigure.ui;
 
+import in.codefarm.optic.autoconfigure.http.Loopback;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -14,22 +15,25 @@ import org.springframework.web.filter.OncePerRequestFilter;
  */
 public final class OpticLocalhostAccessFilter extends OncePerRequestFilter {
 
+    private final String ingestPath;
+
+    public OpticLocalhostAccessFilter(String ingestPath) {
+        this.ingestPath = ingestPath;
+    }
+
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        if (isLoopback(request.getRemoteAddr())) {
+        if (Loopback.isAddress(request.getRemoteAddr())) {
             chain.doFilter(request, response);
         } else {
             response.sendError(HttpServletResponse.SC_FORBIDDEN, "Optic UI is only available from localhost");
         }
     }
 
-    static boolean isLoopback(String address) {
-        String normalized =
-                address.startsWith("[") && address.endsWith("]") ? address.substring(1, address.length() - 1) : address;
-        return normalized.startsWith("127.")
-                || normalized.equals("::1")
-                || normalized.equals("0:0:0:0:0:0:0:1")
-                || normalized.equals("::ffff:127.0.0.1");
+    /** Services on other machines may send data with a token; that path checks access itself (LLD §20.6). */
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        return request.getRequestURI().equals(request.getContextPath() + ingestPath);
     }
 }

@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<body>
+<!-- Details of the selected service or connection. Needs: map, state, service or connection with traces. -->
+<aside class="span-panel map-panel" aria-label="Details" th:fragment="panel" th:with="here='/service-map', part='/fragments/service-map'">
+  <a class="close" aria-label="Close details" title="Close" th:href="@{${ui.href(here, state.clear().params())}}"
+     th:hx-get="@{${ui.href(part, state.clear().params())}}"><svg width="14" height="14" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"></path></svg></a>
+
+  <th:block th:if="${service != null}" th:with="into=${map.into(service)}, outOf=${map.outOf(service)}, reports=${map.reports(service)}">
+    <span class="label" th:text="${reports ? 'Selected service' : 'Selected service, not reporting to this Optic'}">Selected service</span>
+    <h2 th:text="${service}">payments</h2>
+    <div class="chips">
+      <span class="badge" th:classappend="${map.isFailing(service)} ? 'error' : 'ok'" th:text="${map.isFailing(service)} ? 'Failing' : 'OK'">OK</span>
+      <span class="chip" th:text="|called by ${into.size()}|">called by 1</span>
+      <span class="chip" th:text="|calls ${outOf.size()}|">calls 1</span>
+    </div>
+    <dl>
+      <dt>called by</dt>
+      <dd>
+        <th:block th:if="${into.isEmpty()}">no other service: requests enter here</th:block>
+        <div th:each="call : ${into}"><a th:replace="~{optic/fragments/map-panel :: service(${call.caller()})}">orders</a> <a th:replace="~{optic/fragments/map-panel :: calls(${call})}">48/min</a></div>
+      </dd>
+      <dt>calls</dt>
+      <dd>
+        <th:block th:if="${outOf.isEmpty()}" th:text="${reports ? 'no other service' : 'not visible: this service does not send its data here'}">no other service</th:block>
+        <div th:each="call : ${outOf}"><a th:replace="~{optic/fragments/map-panel :: service(${call.called()})}">ledger</a> <a th:replace="~{optic/fragments/map-panel :: calls(${call})}">48/min</a></div>
+      </dd>
+    </dl>
+    <div class="links">
+      <a th:if="${state.focus() != service and map.connections().size() >= 12}"
+         th:href="@{${ui.href(here, state.focusOn(service).params())}}" th:hx-get="@{${ui.href(part, state.focusOn(service).params())}}" data-reveal>Show only its direct connections</a>
+      <th:block th:if="${reports}">
+        <a th:href="@{${ui.serviceHref(service)}}" th:text="|Overview of ${service}|">Overview</a>
+        <a th:href="@{${ui.serviceHref('/traces', service)}}" th:text="|Traces of ${service}|">Traces</a>
+      </th:block>
+    </div>
+  </th:block>
+
+  <th:block th:if="${connection != null}">
+    <span class="label">Selected connection</span>
+    <h2 th:text="|${connection.caller()} → ${connection.called()}|">orders → payments</h2>
+    <div class="chips">
+      <span class="badge" th:classappend="${connection.isFailing()} ? 'error' : 'ok'" th:text="${connection.isFailing()} ? 'Failing' : 'OK'">OK</span>
+      <span class="chip" th:text="|${fmt.rate(connection.perMinute())} calls/min|">48 calls/min</span>
+      <span class="chip" th:text="|${fmt.duration(connection.p50())} typical|">24 ms typical</span>
+    </div>
+    <dl>
+      <dt>caller</dt><dd><a th:replace="~{optic/fragments/map-panel :: service(${connection.caller()})}">orders</a></dd>
+      <dt>called</dt><dd><a th:replace="~{optic/fragments/map-panel :: service(${connection.called()})}">payments</a></dd>
+      <dt>calls</dt><dd th:text="|${fmt.count(connection.calls())} in the last ${ui.range().label()}|">720 in the last 15m</dd>
+      <dt>errors</dt><dd th:text="|${fmt.count(connection.errors())} (${fmt.percent(connection.errorRate())}%)|">0 (0%)</dd>
+      <dt>typical time</dt><dd th:text="${fmt.duration(connection.p50())}">24 ms</dd>
+      <dt>slowest 5%</dt><dd th:text="|${fmt.duration(connection.p95())} or more|">80 ms or more</dd>
+      <dt>last call</dt><dd th:text="|${fmt.elapsed(connection.silence())} ago|">2s ago</dd>
+      <th:block th:unless="${map.reports(connection.called())}">
+        <dt>inside</dt><dd>not visible: this service does not send its data here</dd>
+      </th:block>
+    </dl>
+    <div class="links">
+      <a th:if="${traces.failed() != null}" th:href="@{${ui.traceHref(traces.failed())}}">Latest failed trace</a>
+      <a th:if="${traces.slowest() != null}" th:href="@{${ui.traceHref(traces.slowest())}}">Slowest trace</a>
+      <a th:if="${traces.latest() != null}" th:href="@{${ui.traceHref(traces.latest())}}">Latest trace</a>
+      <span class="label" th:if="${traces.isEmpty()}">Its traces are no longer stored.</span>
+    </div>
+  </th:block>
+</aside>
+
+<a class="go" th:fragment="service(name)" th:data-pick="|service:${name}|" th:href="@{${ui.href('/service-map', state.select(name).params())}}"
+   th:hx-get="@{${ui.href('/fragments/service-map', state.select(name).params())}}" th:text="${name}">orders</a>
+
+<th:block th:fragment="calls(call)"><a class="go" th:data-pick="|connection:${call.caller()}>${call.called()}|" th:href="@{${ui.href('/service-map', state.select(call).params())}}"
+   th:hx-get="@{${ui.href('/fragments/service-map', state.select(call).params())}}" th:text="|${fmt.rate(call.perMinute())}/min|">48/min</a><th:block th:if="${call.isFailing()}" th:text="| · ${fmt.percent(call.errorRate())}% errors|"> · 11% errors</th:block></th:block>
+</body>
+</html>

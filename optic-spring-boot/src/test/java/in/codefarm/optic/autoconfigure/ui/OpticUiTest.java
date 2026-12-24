@@ -2,6 +2,7 @@ package in.codefarm.optic.autoconfigure.ui;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.stringContainsInOrder;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -12,11 +13,25 @@ import in.codefarm.optic.histogram.LatencyHistogram;
 import in.codefarm.optic.instance.InstanceIdentity;
 import in.codefarm.optic.model.EndpointKey;
 import in.codefarm.optic.model.HttpBucket;
+import in.codefarm.optic.model.InstanceId;
+import in.codefarm.optic.model.InstanceInfo;
+import in.codefarm.optic.model.LogLevel;
+import in.codefarm.optic.model.LogRecord;
+import in.codefarm.optic.model.SpanKind;
+import in.codefarm.optic.model.SpanRecord;
+import in.codefarm.optic.model.SpanStatus;
+import in.codefarm.optic.store.spi.ConnectionStore;
+import in.codefarm.optic.store.spi.InstanceRegistry;
+import in.codefarm.optic.store.spi.LogStore;
 import in.codefarm.optic.store.spi.MetricStore;
+import in.codefarm.optic.store.spi.TraceStore;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -61,6 +76,11 @@ class OpticUiTest {
                     "/optic/fragments/business",
                     "/optic/api/series?metric=business&name=orders.placed",
                     "/optic/instances",
+                    "/optic/services",
+                    "/optic/fragments/services",
+                    "/optic/service-map",
+                    "/optic/service-map?view=list&name=unknown&focus=unknown",
+                    "/optic/fragments/service-map?width=1&from=a&to=b",
                     "/optic/fragments/instances",
                     "/optic/config"
                 })
@@ -183,6 +203,7 @@ class OpticUiTest {
                     "js/htmx.min.js",
                     "js/uplot.min.js",
                     "js/optic.js",
+                    "js/menu.js",
                     "fonts/inter-latin.woff2"
                 })
         void servesVendoredAssets(String asset) throws Exception {
@@ -364,5 +385,192 @@ class OpticUiTest {
             request.setRemoteAddr(address);
             return request;
         };
+    }
+
+    @Nested
+    @SpringBootTest(classes = UiTestApplication.class, properties = "spring.application.name=orders")
+    @AutoConfigureMockMvc
+    class WithTwoServices {
+
+        private static final EndpointKey ROUTE = new EndpointKey("GET", "/api/items");
+
+        @Autowired
+        MockMvc mvc;
+
+        @Autowired
+        MetricStore metrics;
+
+        @Autowired
+        LogStore logs;
+
+        @Autowired
+        TraceStore traces;
+
+        @Autowired
+        ConnectionStore connections;
+
+        @Autowired
+        InstanceRegistry registry;
+
+        @BeforeEach
+        void addPaymentService() {
+            Instant now = Instant.now();
+            var orders = new InstanceId("orders", "box", 8080, now);
+            var payments = new InstanceId("payments", "box", 8081, now);
+            registry.heartbeat(new InstanceInfo(orders, null, now));
+            registry.heartbeat(new InstanceInfo(payments, null, now));
+            metrics.writeHttp(List.of(
+                    new HttpBucket(orders, ROUTE, now, 1, 0, 0, Map.of(), LatencyHistogram.empty()),
+                    new HttpBucket(payments, ROUTE, now, 1, 0, 0, Map.of(), LatencyHistogram.empty())));
+            logs.write(List.of(new LogRecord(
+                    now, payments, LogLevel.INFO, "com.pay.Pay", "main", "card charged", null, null, null, null)));
+        }
+
+        @Test
+        void endpointsNameTheServiceAndLinkToIt() throws Exception {
+            mvc.perform(get("/optic/endpoints"))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(containsString("All services (2)")))
+                    .andExpect(content().string(containsString("service=payments")))
+                    .andExpect(content().string(containsString("service=orders")));
+        }
+
+        @Test
+        void serviceFilterAppliesToEveryPage() throws Exception {
+            mvc.perform(get("/optic/endpoints").param("service", "payments"))
+                    .andExpect(content().string(not(containsString("service=orders"))));
+            mvc.perform(get("/optic/logs").param("service", "payments"))
+                    .andExpect(content().string(containsString("card charged")));
+            mvc.perform(get("/optic/logs").param("service", "orders"))
+                    .andExpect(content().string(not(containsString("card charged"))));
+        }
+
+        @Test
+        void dropsAnInstanceThatBelongsToAnotherService() throws Exception {
+            mvc.perform(get("/optic/logs").param("service", "payments").param("instance", "orders@box:8080"))
+                    .andExpect(content().string(containsString("card charged")));
+        }
+
+        @Test
+        void servicesPageListsBothAndIsInTheNavigation() throws Exception {
+            mvc.perform(get("/optic/services"))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(containsString("href=\"/optic/services?range=15m\"")))
+                    .andExpect(content().string(containsString("/optic?range=15m&amp;service=payments")))
+                    .andExpect(content().string(containsString("Connected")));
+        }
+
+        @Test
+        void instancesPageShowsHowAnInstanceReports() throws Exception {
+            registry.heartbeat(new InstanceInfo(
+                    new InstanceId("payments", "box", 8082, Instant.now()),
+                    null,
+                    Instant.now().minusSeconds(300),
+                    new InstanceInfo.Remote("0.3.0", Duration.ofSeconds(30))));
+            mvc.perform(get("/optic/instances"))
+                    .andExpect(content().string(containsString("0.3.0 · 30s buckets")))
+                    .andExpect(content().string(containsString("Silent")));
+        }
+
+        @Test
+        void traceShowsEveryServiceItWentThrough() throws Exception {
+            Instant now = Instant.now();
+            String traceId = "ab".repeat(16);
+            var payments = new InstanceId("payments", "box", 8081, now);
+            traces.write(List.of(span(traceId, "b1", "a2", "GET /pay", SpanKind.SERVER, payments, now)));
+            mvc.perform(get("/optic/traces/" + traceId)).andExpect(content().string(containsString("Still arriving")));
+
+            var orders = new InstanceId("orders", "box", 8080, now);
+            traces.write(List.of(
+                    span(traceId, "a1", null, "GET /checkout", SpanKind.SERVER, orders, now),
+                    span(traceId, "a2", "a1", "http get", SpanKind.CLIENT, orders, now)));
+            for (String view : List.of("flow", "steps", "waterfall")) {
+                mvc.perform(get("/optic/traces/" + traceId).param("view", view))
+                        .andExpect(status().isOk())
+                        .andExpect(content().string(not(containsString("Still arriving"))))
+                        .andExpect(content().string(containsString("orders → payments")));
+            }
+            mvc.perform(get("/optic/traces").param("service", "payments"))
+                    .andExpect(content().string(containsString("orders → payments")));
+        }
+
+        @Test
+        void navigationStartsWithOverviewThenServicesThenServiceMap() throws Exception {
+            mvc.perform(get("/optic/service-map"))
+                    .andExpect(content()
+                            .string(stringContainsInOrder(
+                                    "data-name=\"Overview\"",
+                                    "data-name=\"Services\"",
+                                    "data-name=\"Service map\"",
+                                    "data-name=\"Endpoints\"")))
+                    .andExpect(content().string(containsString("class=\"menu-toggle\"")));
+        }
+
+        @Test
+        void serviceMapShowsWhoCallsWhomAndTheDetailsOfASelection() throws Exception {
+            Instant now = Instant.now();
+            String traceId = "cd".repeat(16);
+            var orders = new InstanceId("orders", "box", 8080, now);
+            var payments = new InstanceId("payments", "box", 8081, now);
+            List<SpanRecord> call = List.of(
+                    span(traceId, "a1", null, "http get", SpanKind.CLIENT, orders, now.minusSeconds(5)),
+                    span(traceId, "b1", "a1", "GET /pay", SpanKind.SERVER, payments, now.minusSeconds(5)));
+            traces.write(call);
+            connections.write(call);
+
+            mvc.perform(get("/optic/service-map"))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(containsString("2 services, 1 connection")))
+                    .andExpect(content().string(containsString("data-pick=\"service:payments\"")))
+                    .andExpect(content().string(not(containsString("map-panel"))));
+            mvc.perform(get("/optic/service-map").param("name", "pay"))
+                    .andExpect(content().string(containsString("Overview of payments")));
+            mvc.perform(get("/optic/fragments/service-map")
+                            .param("from", "orders")
+                            .param("to", "payments")
+                            .param("width", "500"))
+                    .andExpect(content().string(containsString("Selected connection")))
+                    .andExpect(content().string(containsString("data-room=\"500\"")))
+                    .andExpect(content().string(containsString("/optic/traces/" + traceId)))
+                    .andExpect(content().string(not(containsString("<html"))));
+            mvc.perform(get("/optic/service-map").param("view", "list"))
+                    .andExpect(content().string(containsString("orders → payments")))
+                    .andExpect(content().string(not(containsString("map-box"))));
+        }
+
+        @Test
+        void configPageSaysWhoseSettingsItShows() throws Exception {
+            mvc.perform(get("/optic/config")).andExpect(content().string(containsString("This page is about orders")));
+        }
+
+        private static SpanRecord span(
+                String traceId,
+                String id,
+                @Nullable String parent,
+                String name,
+                SpanKind kind,
+                InstanceId instance,
+                Instant start) {
+            return new SpanRecord(
+                    traceId,
+                    id,
+                    parent,
+                    name,
+                    kind,
+                    instance,
+                    start,
+                    Duration.ofMillis(20),
+                    SpanStatus.OK,
+                    null,
+                    null,
+                    Map.of());
+        }
+
+        @ParameterizedTest
+        @ValueSource(
+                strings = {"", "/traces", "/business", "/instances", "/endpoints/detail?method=GET&route=/api/items"})
+        void pagesRender(String page) throws Exception {
+            mvc.perform(get("/optic" + page)).andExpect(status().isOk());
+        }
     }
 }

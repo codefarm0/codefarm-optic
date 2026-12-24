@@ -16,7 +16,10 @@ import org.jspecify.annotations.Nullable;
  * @param end where the response leaves
  * @param failed whether the response reports a failure
  * @param hops the way of a request through the diagram, for the animation
- * @param hiddenSteps steps left out of a large request
+ * @param hiddenSteps steps left out of large services
+ * @param options what this diagram was drawn for
+ * @param allOpen whether every service shows its steps
+ * @param cramped whether it would look different with more space
  */
 public record FlowDiagram(
         int width,
@@ -28,8 +31,13 @@ public record FlowDiagram(
         Point end,
         boolean failed,
         List<Hop> hops,
-        int hiddenSteps) {
+        int hiddenSteps,
+        FlowOptions options,
+        boolean allOpen,
+        boolean cramped) {
 
+    static final int CLOSED_WIDTH = 180;
+    static final int CLOSED_HEIGHT = 92;
     static final int NODE_WIDTH = 148;
     static final int NODE_HEIGHT = 54;
 
@@ -44,6 +52,16 @@ public record FlowDiagram(
         return "width:" + width + "px;height:" + height + "px";
     }
 
+    /** Whether no service shows its steps. */
+    public boolean allClosed() {
+        return boxes.stream().noneMatch(Box::open);
+    }
+
+    /** Whether there is more than one box, so that closing one makes room. */
+    public boolean canClose() {
+        return boxes.size() > 1;
+    }
+
     /** A position. */
     public record Point(int x, int y) {
 
@@ -55,10 +73,37 @@ public record FlowDiagram(
     /**
      * A service.
      *
+     * @param spanId span to select for its details
+     * @param node id for the animation if the box is closed
      * @param remote whether it is another service than the one that received the request
-     * @param opaque whether nothing is known about its inside
+     * @param open whether it shows its steps
+     * @param visit what is known about the service; {@code null} if it reported nothing
+     * @param call the call to a service that reported nothing
+     * @param toggled the open services after opening or closing this one
      */
-    public record Box(String name, int x, int y, int width, int height, boolean remote, boolean opaque) {
+    public record Box(
+            String spanId,
+            @Nullable String node,
+            String name,
+            int x,
+            int y,
+            int width,
+            int height,
+            boolean remote,
+            boolean open,
+            @Nullable ServiceVisit visit,
+            @Nullable PathStep call,
+            OpenServices toggled) {
+
+        /** Whether nothing is known about its inside. */
+        public boolean opaque() {
+            return visit == null;
+        }
+
+        /** The request the service handled, or the call to it. */
+        public PathStep step() {
+            return visit == null ? call : visit.entry();
+        }
 
         public String style() {
             return position(x, y) + ";width:" + width + "px;height:" + height + "px";
@@ -71,12 +116,11 @@ public record FlowDiagram(
      * @param id unique within the diagram
      * @param step the step; {@code null} for a placeholder
      * @param hiddenSteps number of steps a placeholder stands for
-     * @param opaque whether this stands for another service that reported no spans
      */
-    public record Node(String id, @Nullable PathStep step, int hiddenSteps, int x, int y, boolean opaque) {
+    public record Node(String id, @Nullable PathStep step, int hiddenSteps, int x, int y, int width) {
 
         public String style() {
-            return position(x, y) + ";width:" + NODE_WIDTH + "px;height:" + NODE_HEIGHT + "px";
+            return position(x, y) + ";width:" + width + "px;height:" + NODE_HEIGHT + "px";
         }
     }
 

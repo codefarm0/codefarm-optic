@@ -16,7 +16,7 @@
       </h1>
       <div class="page-sub">
         <span th:text="${fmt.dateTime(summary.start())}">time</span><span aria-hidden="true">·</span>
-        <span class="mono" th:text="${summary.instanceKey()}">instance</span><span aria-hidden="true">·</span>
+        <span class="mono" th:if="${summary.services().size() < 2}" th:text="${summary.instanceKey()}">instance</span><span th:unless="${summary.services().size() < 2}" th:text="${#strings.listJoin(summary.services(), ' → ')}">orders → payments</span><span aria-hidden="true">·</span>
         <span th:text="|${summary.spanCount()} spans|">spans</span>
       </div>
     </div>
@@ -36,6 +36,7 @@
           <a th:href="@{${ui.traceHref(summary.traceId(), 'waterfall', span)}}" th:attr="aria-current=${view == 'waterfall'} ? 'true' : null">Waterfall</a>
         </nav>
       </div>
+      <p class="notice" role="status" th:if="${arriving}">Still arriving: a service in this trace has not reported yet. Reload in a few seconds.</p>
       <th:block th:replace="~{optic/fragments/path :: intro}"></th:block>
       <th:block th:if="${view == ''}">
         <div class="wide-only"><div th:replace="~{optic/fragments/path :: flow}"></div></div>
@@ -62,13 +63,15 @@
     </div>
 
     <aside id="span-panel" class="span-panel rise" aria-live="polite" th:fragment="panel"
-           th:with="step=${trace.path().stepOf(selected.spanId()).get()},repeated=${view != 'waterfall' and trace.path().stepOf(selected.spanId()).get().isRepeated()}">
-      <span class="label" th:text="${view == 'waterfall'} ? 'Selected span' : 'Selected step'">Selected span</span>
-      <h2 th:text="${selected.name()}">span</h2>
+           th:with="step=${trace.path().stepOf(selected.spanId()).get()},repeated=${view != 'waterfall' and trace.path().stepOf(selected.spanId()).get().isRepeated()},shownView=${view == '' ? 'flow' : view},visit=${view != 'waterfall' and trace.path().stepOf(selected.spanId()).get().type().name() == 'SERVER' ? trace.path().visitOf(selected.spanId()).orElse(null) : null}">
+      <th:block th:with="call=${view != 'waterfall' and step.isNetworkCall()}">
+      <span class="label" th:text="${view == 'waterfall' ? 'Selected span' : visit != null ? 'Selected service' : call ? 'Selected network call' : 'Selected step'}">Selected span</span>
+      <h2 th:text="${visit != null ? visit.name() : call ? step.application() + ' → ' + trace.path().calledName(step) : selected.name()}">span</h2>
       <div class="chips">
         <span class="badge" th:classappend="${selected.error()} ? 'error' : 'ok'" th:text="${selected.error()} ? 'Error' : 'OK'">OK</span>
+        <span class="chip" th:if="${view != 'waterfall' and step.statusCode() != null}" th:text="|Status ${step.statusCode()}|">Status 200</span>
         <span class="chip" th:text="${fmt.duration(repeated ? step.duration() : selected.duration())}">0 ms</span>
-        <span class="chip" th:text="${step.type().label()}">service</span>
+        <span class="chip" th:if="${visit == null}" th:text="${step.type().label()}">service</span>
         <span class="chip mono" th:unless="${repeated}" th:text="${fmt.shortId(selected.spanId())}">id</span>
       </div>
       <dl>
@@ -77,21 +80,30 @@
           <dt>average</dt><dd th:text="${fmt.duration(step.average())}">1 ms</dd>
           <dt>slowest</dt><dd th:text="${fmt.duration(step.slowest())}">1 ms</dd>
         </th:block>
-        <th:block th:if="${repeated or !step.isRepeated()}"><dt>own time</dt><dd th:text="${fmt.duration(step.ownTime())}">1 ms</dd></th:block>
-        <th:block th:if="${step.calledBy() != null}"><dt>called by</dt><dd th:text="${step.calledBy()}">caller</dd></th:block>
-        <th:block th:if="${step.isNetworkCall()}"><dt>host</dt><dd th:text="${step.target()}">host</dd></th:block>
-        <th:block th:if="${step.method() != null}"><dt>method</dt><dd th:text="${step.method()}">com.shop.OrderService.place</dd></th:block>
-        <th:block th:unless="${repeated}" th:each="attribute : ${selected.attributes()}">
+        <th:block th:if="${visit != null}"><th:block th:replace="~{optic/fragments/panel :: service}"></th:block></th:block>
+        <th:block th:if="${visit == null}" th:with="caller=${trace.path().callerOf(step).orElse(null)},home=${trace.path().visitOf(step)}">
+          <th:block th:if="${!call and (repeated or !step.isRepeated())}"><dt>own time</dt><dd th:text="${fmt.duration(step.ownTime())}">1 ms</dd></th:block>
+          <th:block th:if="${trace.path().spansServices()}"><dt>runs in</dt><dd th:if="${view == 'waterfall'}" th:text="${step.application()}">payments</dd><dd th:unless="${view == 'waterfall'}"><a th:replace="~{optic/fragments/panel :: go(${home.entry()}, ${home.name()})}">payments</a></dd></th:block>
+          <th:block th:if="${caller != null}"><dt>called by</dt><dd th:if="${view == 'waterfall'}" th:text="${caller.name()}">caller</dd><dd th:unless="${view == 'waterfall'}"><a th:replace="~{optic/fragments/panel :: go(${caller}, ${caller.name()})}">caller</a></dd></th:block>
+          <th:block th:if="${view != 'waterfall' and !call and !step.children().isEmpty()}"><dt>calls</dt><dd><div th:each="callee,nth : ${step.children()}" th:if="${nth.index < 5}"><a th:replace="~{optic/fragments/panel :: go(${callee}, ${callee.isNetworkCall() ? trace.path().calledName(callee) : callee.name()})}">callee</a><th:block th:if="${callee.isRepeated()}" th:text="| ×${callee.calls()}|"> ×2</th:block><th:block th:if="${callee.isNetworkCall()}"> over the network</th:block></div><div th:if="${step.children().size() > 5}" th:text="|and ${step.children().size() - 5} more|">and 3 more</div></dd></th:block>
+          <th:block th:if="${call}"><th:block th:replace="~{optic/fragments/panel :: call}"></th:block></th:block>
+          <th:block th:if="${step.isNetworkCall()}"><dt>host</dt><dd th:text="${step.target()}">host</dd></th:block>
+          <th:block th:if="${step.method() != null}"><dt>method</dt><dd th:text="${step.method()}">com.shop.OrderService.place</dd></th:block>
+        </th:block>
+        <th:block th:unless="${repeated or visit != null}" th:each="attribute : ${selected.attributes()}">
           <th:block th:unless="${attribute.key == 'code.function.name' or attribute.key == 'optic.component'}">
             <dt th:text="${attribute.key}">key</dt>
             <dd th:text="${attribute.value}">value</dd>
           </th:block>
         </th:block>
       </dl>
-      <div class="span-error" th:if="${selected.error()}">
-        <strong th:text="${selected.errorType() != null ? selected.errorType() : 'Error'}">Error</strong>
+      <div class="span-error" th:if="${selected.error()}" th:with="cause=${selected.errorType() == null and visit != null and visit.failedStep().isPresent() ? visit.failedStep().get().failure() : null}">
+        <strong th:text="${cause != null and cause.type() != null ? cause.type() : selected.errorType() != null ? selected.errorType() : 'Error'}">Error</strong>
+        <span th:if="${cause != null and cause.message() != null}" th:text="${cause.message()}">message</span>
         <span th:if="${selected.errorMessage() != null}" th:text="${selected.errorMessage()}">message</span>
       </div>
+      <th:block th:if="${visit != null}"><div th:replace="~{optic/fragments/panel :: links}"></div></th:block>
+      </th:block>
     </aside>
   </section>
 
@@ -102,9 +114,10 @@
     </div>
     <div class="console" th:if="${!trace.logs().isEmpty()}">
       <div class="console-inner">
-        <div class="log-line" th:each="line : ${trace.logs()}">
+        <div class="log-line" th:each="line : ${trace.logs()}" th:classappend="${ui.hasManyServices()} ? 'with-service'">
           <span class="t" th:text="${fmt.timeMillis(line.timestamp())}">time</span>
           <span class="lvl" th:classappend="${line.level().name()}" th:text="${line.level().name()}">INFO</span>
+          <span class="log-service" th:if="${ui.hasManyServices()}" th:text="${line.service()}" th:title="${line.instanceKey()}">service</span>
           <span class="ref">
             <a th:if="${line.spanId() != null}" th:href="@{${ui.traceHref(summary.traceId(), view, line.spanId())}}"
                th:text="${fmt.shortId(line.spanId())}">span</a>

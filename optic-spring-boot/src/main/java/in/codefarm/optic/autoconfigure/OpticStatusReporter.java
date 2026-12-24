@@ -1,6 +1,7 @@
 package in.codefarm.optic.autoconfigure;
 
 import in.codefarm.optic.api.OpticMetrics;
+import in.codefarm.optic.autoconfigure.ingest.OpticIngestController;
 import in.codefarm.optic.autoconfigure.logging.OpticLogbackInstaller;
 import in.codefarm.optic.collect.component.ComponentEligibility;
 import in.codefarm.optic.collect.http.HttpRecorder;
@@ -17,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -34,7 +36,7 @@ public final class OpticStatusReporter implements ConfigReportSource, Applicatio
     private static final String REACTIVE_CONTEXT =
             "org.springframework.boot.web.context.reactive.ReactiveWebApplicationContext";
     private static final String LOGBACK = "ch.qos.logback.classic.LoggerContext";
-    private static final Set<String> NOT_IN_BANNER = Set.of("components", "ui", "store");
+    private static final Set<String> NOT_IN_BANNER = Set.of("components", "ui", "ingest", "store");
     private static final String UI_CONTROLLER = "opticOverviewController";
 
     private final OpticProperties properties;
@@ -66,13 +68,29 @@ public final class OpticStatusReporter implements ConfigReportSource, Applicatio
             log.info("Optic request paths leave out {} component classes; the Config page lists them", skipped);
         }
         log.info(banner(features));
+        if (isSender() && !context.getEnvironment().containsProperty("spring.application.name")) {
+            log.warn(
+                    "Optic shows this service as '{}'; set spring.application.name to tell services apart",
+                    identity.current().application());
+        }
     }
 
     List<FeatureStatus> features() {
-        return List.of(http(), traces(), components(), logs(), business(), ui(), store());
+        List<FeatureStatus> collected = List.of(http(), traces(), components(), logs(), business());
+        return isSender()
+                ? collected
+                : Stream.concat(collected.stream(), Stream.of(ui(), ingest(), store()))
+                        .toList();
+    }
+
+    private boolean isSender() {
+        return properties.url() != null;
     }
 
     String banner(List<FeatureStatus> features) {
+        if (isSender()) {
+            return "Optic sends data to " + properties.url() + " (no local dashboard)";
+        }
         String active = features.stream()
                 .filter(FeatureStatus::active)
                 .map(FeatureStatus::name)
@@ -178,6 +196,20 @@ public final class OpticStatusReporter implements ConfigReportSource, Applicatio
                         : "needs a servlet web application with optic-ui and Thymeleaf on the classpath");
     }
 
+    private FeatureStatus ingest() {
+        if (!properties.ingest().enabled()) {
+            return off("ingest", "optic.ingest.enabled=false");
+        }
+        if (hasBean(OpticIngestController.class)) {
+            return on(
+                    "ingest",
+                    properties.token() == null
+                            ? "other services on this machine may send data"
+                            : "services with the optic.token may send data");
+        }
+        return off("ingest", isReactive() ? "WebFlux is not supported in v1" : "not a servlet web application");
+    }
+
     private FeatureStatus store() {
         return on("store", properties.store().type().name().toLowerCase(Locale.ROOT));
     }
@@ -185,11 +217,13 @@ public final class OpticStatusReporter implements ConfigReportSource, Applicatio
     private List<ConfigEntry> properties() {
         List<ConfigEntry> entries = new ArrayList<>();
         add(entries, "optic.enabled", properties.enabled());
+        add(entries, "optic.token", properties.token() == null ? "none" : "set");
         add(entries, "optic.flush-interval", properties.flushInterval());
         OpticProperties.Metrics metrics = properties.metrics();
         add(entries, "optic.metrics.resolution", metrics.resolution());
         add(entries, "optic.metrics.retention", metrics.retention());
         add(entries, "optic.metrics.max-series", metrics.maxSeries());
+        add(entries, "optic.metrics.max-connections", metrics.maxConnections());
         add(entries, "optic.http.enabled", properties.http().enabled());
         add(entries, "optic.http.exclude-actuator", properties.http().excludeActuator());
         OpticProperties.Traces traces = properties.traces();
@@ -232,6 +266,7 @@ public final class OpticStatusReporter implements ConfigReportSource, Applicatio
         add(entries, "optic.ui.path", properties.ui().path());
         add(entries, "optic.ui.access", properties.ui().access());
         add(entries, "optic.ui.role", properties.ui().role());
+        add(entries, "optic.ingest.enabled", properties.ingest().enabled());
         add(entries, "optic.redact.attribute-patterns", properties.redact().attributePatterns());
         return entries;
     }

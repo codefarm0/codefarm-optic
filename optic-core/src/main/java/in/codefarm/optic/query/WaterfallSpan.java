@@ -1,5 +1,6 @@
 package in.codefarm.optic.query;
 
+import in.codefarm.optic.model.NetworkTarget;
 import in.codefarm.optic.model.SpanKind;
 import java.time.Duration;
 import java.time.Instant;

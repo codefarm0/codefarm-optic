@@ -11,6 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import in.codefarm.optic.model.BusinessMetricType;
 import in.codefarm.optic.model.BusinessSample;
 import in.codefarm.optic.model.HttpBucket;
+import in.codefarm.optic.model.InstanceId;
 import in.codefarm.optic.store.spi.BusinessQuery;
 import in.codefarm.optic.store.spi.HttpQuery;
 import in.codefarm.optic.store.spi.InstanceFilter;
@@ -94,7 +95,7 @@ class InMemoryMetricStoreTest {
                 bucket(INSTANCE_A, POST_ORDERS, T0, 2, 10),
                 bucket(INSTANCE_B, GET_ORDERS, T0, 4, 10)));
 
-        var query = new HttpQuery(new InstanceFilter(INSTANCE_A.key()), T0, T0.plusSeconds(10), GET_ORDERS);
+        var query = new HttpQuery(new InstanceFilter(null, INSTANCE_A.key()), T0, T0.plusSeconds(10), GET_ORDERS);
 
         assertThat(store.queryHttp(query))
                 .singleElement()
@@ -123,5 +124,20 @@ class InMemoryMetricStoreTest {
 
     private static HttpQuery allBetween(Instant from, Instant to) {
         return new HttpQuery(InstanceFilter.all(), from, to, null);
+    }
+
+    @Test
+    void mergesBucketsOfAnInstanceThatRestartedWithinOneBucket() {
+        var restarted =
+                new InstanceId(INSTANCE_A.application(), INSTANCE_A.host(), INSTANCE_A.port(), T0.plusSeconds(3));
+        store.writeHttp(List.of(bucket(INSTANCE_A, GET_ORDERS, T0, 2, 10, 20)));
+        store.writeHttp(List.of(bucket(restarted, GET_ORDERS, T0, 1, 30)));
+
+        assertThat(store.queryHttp(allBetween(T0, T0.plusSeconds(10))))
+                .singleElement()
+                .satisfies(merged -> {
+                    assertThat(merged.count()).isEqualTo(3);
+                    assertThat(merged.instance()).isEqualTo(restarted);
+                });
     }
 }

@@ -39,6 +39,25 @@ public record SpanRecord(
         attributes = Map.copyOf(attributes);
     }
 
+    /** The same span at another time. */
+    public SpanRecord startingAt(Instant newStart) {
+        return newStart.equals(start)
+                ? this
+                : new SpanRecord(
+                        traceId,
+                        spanId,
+                        parentSpanId,
+                        name,
+                        kind,
+                        instance,
+                        newStart,
+                        duration,
+                        status,
+                        errorType,
+                        errorMessage,
+                        attributes);
+    }
+
     public Instant end() {
         return start.plus(duration);
     }

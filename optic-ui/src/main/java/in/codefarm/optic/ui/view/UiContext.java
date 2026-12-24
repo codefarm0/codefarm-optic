@@ -1,8 +1,11 @@
 package in.codefarm.optic.ui.view;
 
 import in.codefarm.optic.model.EndpointKey;
+import in.codefarm.optic.query.BusinessCard;
+import in.codefarm.optic.query.EndpointRow;
 import in.codefarm.optic.query.InstanceRow;
 import in.codefarm.optic.query.InstanceScope;
+import in.codefarm.optic.query.OpenServices;
 import in.codefarm.optic.query.RangePreset;
 import in.codefarm.optic.query.TimeRange;
 import java.net.URLEncoder;
@@ -14,14 +17,16 @@ import java.util.Map;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Per-request UI state shared by every page (exposed as {@code ui}): base path, selected range and instance, and
- * helpers that build links which keep those selections.
+ * Per-request UI state shared by every page (exposed as {@code ui}): base path, selected range, service and instance,
+ * and helpers that build links which keep those selections.
  *
  * @param path base path of the UI
  * @param currentPath path of the current page relative to {@code path}
- * @param currentParams query parameters of the current page other than range and instance
+ * @param currentParams query parameters of the current page other than range, service and instance
  * @param range selected range preset
  * @param timeRange resolved time window
+ * @param service selected application name, or {@code null} for all
+ * @param services names of all known applications
  * @param instance selected instance key, or {@code null} for all instances
  * @param instances active instances
  * @param application application name
@@ -33,6 +38,8 @@ public record UiContext(
         Map<String, String> currentParams,
         RangePreset range,
         TimeRange timeRange,
+        @Nullable String service,
+        List<String> services,
         @Nullable String instance,
         List<InstanceRow> instances,
         String application,
@@ -40,11 +47,12 @@ public record UiContext(
 
     public UiContext {
         currentParams = Map.copyOf(currentParams);
+        services = List.copyOf(services);
         instances = List.copyOf(instances);
     }
 
     public InstanceScope scope() {
-        return new InstanceScope(instance);
+        return new InstanceScope(service, instance);
     }
 
     public List<RangePreset> ranges() {
@@ -55,22 +63,29 @@ public record UiContext(
         return range == preset;
     }
 
+    /** Pages name the service only when there is something to tell apart. */
+    public boolean hasManyServices() {
+        return services.size() > 1;
+    }
+
+    public boolean isSelectedService(String name) {
+        return name.equals(service);
+    }
+
     public boolean isSelectedInstance(String key) {
         return key.equals(instance);
     }
 
-    /** Link to a UI page keeping the selected range and instance. */
+    /** Link to a UI page keeping the selected range, service and instance. */
     public String href(String page) {
         return href(page, Map.of());
     }
 
-    /** Link to a UI page with extra parameters, keeping the selected range and instance. */
+    /** Link to a UI page with extra parameters, keeping the selected range, service and instance. */
     public String href(String page, Map<String, ?> params) {
         Map<String, Object> all = new LinkedHashMap<>(params);
         all.putIfAbsent("range", range.label());
-        if (instance != null) {
-            all.putIfAbsent("instance", instance);
-        }
+        addSelection(all);
         return path + page + query(all);
     }
 
@@ -87,8 +102,62 @@ public record UiContext(
         return href(page, params);
     }
 
-    public String endpointHref(EndpointKey endpoint) {
-        return href("/endpoints/detail", "method", endpoint.method(), "route", endpoint.route());
+    private void addSelection(Map<String, Object> params) {
+        if (service != null) {
+            params.putIfAbsent("service", service);
+        }
+        if (instance != null) {
+            params.putIfAbsent("instance", instance);
+        }
+    }
+
+    /** Overview of one service; an instance selected before may belong to another one. */
+    public String serviceHref(String name) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("range", range.label());
+        params.put("service", name);
+        return path + query(params);
+    }
+
+    /** Link to a page for one service; an instance selected before may belong to another one. */
+    public String serviceHref(String page, String service) {
+        return serviceHref(page, service, "", "");
+    }
+
+    /** A page for one service with an extra parameter; an instance selected before may belong to another one. */
+    public String serviceHref(String page, String service, String name, String value) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("range", range.label());
+        params.put("service", service);
+        params.put(name, value);
+        return path + page + query(params);
+    }
+
+    public String endpointHref(EndpointRow row) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("method", row.endpoint().method());
+        params.put("route", row.endpoint().route());
+        return href("/endpoints/detail", ofService(row.service(), params));
+    }
+
+    /** Traces of one row in a list that may mix services. */
+    public String tracesHref(EndpointRow row) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("route", row.endpoint().route());
+        return href("/traces", ofService(row.service(), params));
+    }
+
+    public String businessHref(BusinessCard card) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("metric", card.name());
+        return href("/business", ofService(card.service(), params));
+    }
+
+    private Map<String, Object> ofService(@Nullable String name, Map<String, Object> params) {
+        if (name != null && hasManyServices()) {
+            params.put("service", name);
+        }
+        return params;
     }
 
     public String tracesHref(EndpointKey endpoint) {
@@ -107,6 +176,32 @@ public record UiContext(
     /** Link to the panel of one span. */
     public String spanFragmentHref(String traceId, String view, String spanId) {
         return spanHref("/fragments/span", traceId, view, spanId);
+    }
+
+    /** Link to the Flow view of a trace. */
+    public String flowHref(String traceId, @Nullable String spanId, OpenServices open, boolean all) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("view", "flow");
+        if (spanId != null) {
+            params.put("span", spanId);
+        }
+        addFlow(params, open, all);
+        return href("/traces/" + encode(traceId), params);
+    }
+
+    /** Link to the diagram alone; the browser adds its width and the selected span. */
+    public String flowFragmentHref(String traceId, OpenServices open, boolean all) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("traceId", traceId);
+        addFlow(params, open, all);
+        return href("/fragments/flow", params);
+    }
+
+    private static void addFlow(Map<String, Object> params, OpenServices open, boolean all) {
+        params.put("open", open.toParameter());
+        if (all) {
+            params.put("all", "true");
+        }
     }
 
     private String spanHref(String page, @Nullable String traceId, @Nullable String view, @Nullable String spanId) {
@@ -135,12 +230,12 @@ public record UiContext(
         return href("/api/series", params);
     }
 
-    public String businessSeriesHref(String name, String unit) {
+    public String businessSeriesHref(BusinessCard card, String unit) {
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("metric", "business");
-        params.put("name", name);
+        params.put("name", card.name());
         params.put("unit", unit);
-        return href("/api/series", params);
+        return href("/api/series", ofService(card.service(), params));
     }
 
     /** Action URL of the current page, for GET forms. */
@@ -152,10 +247,15 @@ public record UiContext(
     public String rangeHref(RangePreset preset) {
         Map<String, Object> params = new LinkedHashMap<>(currentParams);
         params.put("range", preset.label());
-        if (instance != null) {
-            params.put("instance", instance);
-        }
+        addSelection(params);
         return path + currentPath + query(params);
+    }
+
+    /** A page with these parameters and another range. */
+    public String rangeHref(String page, RangePreset preset, Map<String, ?> params) {
+        Map<String, Object> all = new LinkedHashMap<>(params);
+        all.put("range", preset.label());
+        return href(page, all);
     }
 
     /** Link to a static asset. */

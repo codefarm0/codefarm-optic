@@ -2,6 +2,113 @@
 
 Deviations from `OPTIC_V1_LLD.md` and choices the spec left open. Newest first.
 
+## D-030 · Service map: counted while spans arrive (M25)
+
+The user asked for a page with the dependencies between services that shows only connections seen in real requests
+(mockup: `docs/ui/service-map-mockup.html`).
+
+- **Not computed from stored traces.** Those are evicted after 1,000 requests and keep failed ones longer, so rarely used
+  connections would vanish and error rates would be too high. A `ConnectionStore` counts each call once, when its spans
+  arrive.
+- **The two ends of a call arrive separately.** An unmatched one waits up to 30s; at most 20,000 wait per side. More than
+  that settles the oldest early, which then may count for the host instead of the service.
+- **A call nobody answered counts for the service that answered this caller at the same host before.** Otherwise a service
+  that is down would turn into a second, unknown one at the moment the map matters most. If several services answered
+  there (a gateway, `localhost`), it counts for the host.
+- **The layout is computed in the query layer** like Flow (D-029), and ignores numbers, so boxes stay where they are while
+  the page refreshes.
+- **The menu state is applied by a small script that is not deferred.** Otherwise a hidden menu would flash open on every
+  page. Inline scripts are not allowed (LLD §10.2).
+
+## D-029 · Flow fits the page: services open and close, rows instead of scrolling
+
+The first Flow view scrolled sideways for three services. The user asked for a diagram that fits one page, with services
+that can be collapsed and selected (mockup: `docs/ui/service-flow-mockup.html`).
+
+- **The layout stays in the query layer** and gets the available width as a parameter. Doing it in JavaScript would leave
+  no diagram without it and move the hardest logic out of reach of the unit tests. The price is one extra request when the
+  page is not 1080px wide.
+- **All calls of a service move to the next band together** when one of them doesn't fit. That keeps the space to the
+  right of the box free, so no line has to cross another box.
+- **Selecting a service uses the id of its `SERVER` span,** and selecting a call the id of its `CLIENT` span. No new URL
+  parameter, and a service that is called twice stays two services.
+- **A service that reported no `SERVER` span** (a consumer, or a trace that is still arriving) is identified by its first
+  step, and selecting it shows that step.
+- **The limit of 30 steps counts per service,** otherwise opening one service would hide classes of another.
+- **On phones a diagram that is still too wide is scaled down.** Steps stays the default view there.
+
+## D-028 · Trial with several services (M23)
+
+Apple M4 Pro (12 cores), Java 26, Spring Boot 4.2.0, everything on one machine that was **not idle** (load average
+5–8). Rounds of both variants alternated.
+
+**Three sample services as separate processes,** started, stopped, killed (`kill -9`) and restarted in several orders,
+the receiver also under traffic. All 850 requests counted at the last service
+showed up exactly once, including those sent while the receiver was down. A sender that is killed loses what it had not
+sent yet, and a killed receiver loses its history.
+
+**Overhead on a sender,** compared with the same application running its own dashboard. Each request has 20 component
+calls:
+
+| Case | p50 added | p99, sender / own dashboard |
+|---|---|---|
+| 500 req/s | -8 µs (-28 to +18 across 6 rounds) | 572 / 807 µs |
+| One connection flat out | 0 µs (-4 to +19 across 8 rounds) | 328 / 366 µs |
+| 500 req/s, receiver killed | +4 µs (-3 to +23 across 4 rounds) | 1282 / 412 µs |
+
+- **The median shows no difference.** The p99 values varied by several hundred µs between runs, in both directions, so
+  they prove nothing, including the high one with the receiver down.
+- **Sending costs about 10 µs of CPU per record** on the flusher thread, not on request threads.
+- **At 500 req/s (10,500 spans/s) nothing was dropped** on the way from sender to store.
+
+**20 busy services** (LLD §20.12): simulated senders delivered 824,000 records in 24 s, about 34,000 per second. The
+receiver accepted all of them, dropped none, and needed 36 ms per flush on average (57 ms at most) with a 512 MB heap.
+It keeps only the newest 1,000 traces, so at that rate a trace is gone within a second: raise `optic.traces.max-traces`.
+
+**The sample app** calls other services only in the profiles `orders` and `payments`. Run as a single application, an
+order therefore shows one more step, `RemotePayments.charge`, that does nothing.
+
+**Not covered:** real network latency, containers, and machines whose clocks differ (tested with fixture data only).
+
+## D-027 · One trace across services: rules the design left open (M22)
+
+- **Clocks are compared by host.** Instances on one host share a clock, so their spans are never moved. A service that
+  runs longer than the call that reached it (its caller timed out) stays where it is as long as it starts inside it.
+- **Every call is corrected on its own.** A wrong clock in one service does not move the services behind it.
+- **`Waiting for other services`** counts the network calls of the service that received the request only.
+- **The Instances page also lists silent instances,** until the metric retention removes them. An instance that reported
+  before its web server knew its port is replaced once the port is known.
+
+## D-026 · Sending to another Optic: what differs from the design (M21)
+
+- **Jackson 3 is a direct dependency of `optic-core`.** LLD §20.12 expected it from `spring-boot-starter-actuator`,
+  which does not bring it in Boot 4.2. Servlet applications have it through `spring-boot-starter-webmvc` already.
+- **Repeated batches are recognised by a random sender id,** not by the instance's start time. Two contexts in one JVM
+  share the start time, and applications without a web port on one host share the instance key.
+- **A record with an invalid id, value or time is left out and counted;** only a batch that can't be read is refused.
+  One bad record would otherwise cost up to 5,000 good ones. Log lines with an unknown trace id format are kept without
+  the id, because the MDC key is configurable.
+- **Batches over 8 MB are halved until they fit,** so long log lines never lead to a 413.
+- **Buckets are moved to the receiver's bucket start.** `BucketRing` would otherwise overwrite the first of two 5-second
+  buckets that share a 10-second slot.
+- **Stopping no longer waits for a running flush** to give up its lock. A sender interrupts the request and repeats it
+  in the final flush, which has 2 seconds.
+- **`FlushHook` became `SampleSource`,** which returns samples, and `InstanceHeartbeat` is gone: the instance is part of
+  every `FlushBatch`.
+
+## D-025 · Finding traces and logs when several services share a store (M20)
+
+LLD §20.2 left two points open:
+
+- **Which service does a trace belong to?** `TraceSummary` lists every request in the trace, not only the root's. A
+  service or route filter matches if any of them does, so filtering by `payments` finds the checkout that called it.
+- **Log order.** Services deliver their lines in batches, so arrival order is no longer time order, and the page cursor
+  is a timestamp. `InMemoryLogStore` now sorts by time when reading, and pages stay complete. A search therefore looks
+  at every stored line (10,000 by default).
+
+A trace holds spans of at most 50 applications. The span limit is per application now, and without this a client that
+reuses one trace id could grow a trace without end.
+
 ## D-024 · Final benchmark of the request path (M19)
 
 Apple M4 Pro (12 cores), Java 26, Spring Boot 4.2.0. **The machine was not idle** as LLD §19.13 asks: other programs

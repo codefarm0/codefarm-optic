@@ -1,5 +1,6 @@
 package in.codefarm.optic.query;
 
+import in.codefarm.optic.model.NetworkTarget;
 import in.codefarm.optic.model.SpanRecord;
 import in.codefarm.optic.store.spi.TraceDetail;
 import java.time.Duration;
@@ -7,6 +8,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,12 +44,15 @@ final class RequestPathBuilder {
         roots.forEach(root -> collect(root, steps));
         Instant start = detail.summary().start();
         Duration duration = detail.summary().duration();
+        String application = tree.roots().getFirst().instance().application();
         List<SpanRecord> calls = detail.spans().stream()
                 .filter(span -> StepType.of(span) == StepType.CLIENT)
+                .filter(span -> span.instance().application().equals(application))
                 .toList();
         return new RequestPath(
                 roots,
                 steps,
+                visits(roots, steps),
                 headline(roots.getFirst(), steps),
                 statusCode(tree.roots().getFirst()),
                 duration,
@@ -74,6 +79,8 @@ final class RequestPathBuilder {
                 first.name(),
                 StepType.of(first),
                 first.instance().application(),
+                first.instance().key(),
+                statusCode(first),
                 NetworkTarget.of(first.kind(), first.name(), first.attributes()),
                 method(first),
                 parent == null ? null : parent.name(),
@@ -178,6 +185,57 @@ final class RequestPathBuilder {
                 .orElse(null);
     }
 
+    private List<ServiceVisit> visits(List<PathStep> roots, List<PathStep> steps) {
+        Map<String, SpanRecord> spans = new HashMap<>();
+        detail.spans().forEach(span -> spans.put(span.spanId(), span));
+        List<ServiceVisit> visits = new ArrayList<>();
+        roots.forEach(root -> visit(root, null, steps, spans, visits));
+        return visits;
+    }
+
+    private void visit(
+            PathStep entry,
+            @Nullable PathStep call,
+            List<PathStep> steps,
+            Map<String, SpanRecord> spans,
+            List<ServiceVisit> visits) {
+        List<PathStep> own = new ArrayList<>();
+        List<PathStep> calls = new ArrayList<>();
+        if (entry.type() == StepType.SERVER) {
+            entry.children().forEach(child -> collectOwn(child, own, calls));
+        } else {
+            collectOwn(entry, own, calls);
+        }
+        Duration inside = sum(entry.spanIds().stream()
+                .map(spans::get)
+                .map(span -> span.duration().minus(covered(span.start(), span.end(), networkCalls(span))))
+                .toList());
+        PathStep caller = call == null ? null : callerOf(call, steps);
+        visits.add(new ServiceVisit(entry, call, caller, inside, own, calls));
+        for (PathStep outgoing : calls) {
+            outgoing.children().stream()
+                    .filter(child -> child.type() == StepType.SERVER)
+                    .forEach(child -> visit(child, outgoing, steps, spans, visits));
+        }
+    }
+
+    private static void collectOwn(PathStep step, List<PathStep> own, List<PathStep> calls) {
+        (step.isNetworkCall() ? calls : own).add(step);
+        step.children().stream()
+                .filter(child -> !step.isNetworkCall() || child.type() != StepType.SERVER)
+                .forEach(child -> collectOwn(child, own, calls));
+    }
+
+    /** The outermost network calls at or below a span. */
+    private List<SpanRecord> networkCalls(SpanRecord span) {
+        if (StepType.of(span) == StepType.CLIENT) {
+            return List.of(span);
+        }
+        return tree.childrenOf(span).stream()
+                .flatMap(child -> networkCalls(child).stream())
+                .toList();
+    }
+
     private static void collect(PathStep step, List<PathStep> steps) {
         steps.add(step);
         step.children().forEach(child -> collect(child, steps));
@@ -195,9 +253,9 @@ final class RequestPathBuilder {
         return type == null || method == null ? null : type + "." + method;
     }
 
-    private static @Nullable String statusCode(SpanRecord root) {
+    private static @Nullable String statusCode(SpanRecord span) {
         return STATUS_ATTRIBUTES.stream()
-                .map(root.attributes()::get)
+                .map(span.attributes()::get)
                 .filter(Objects::nonNull)
                 .filter(status -> status.length() == 3 && status.chars().allMatch(Character::isDigit))
                 .findFirst()

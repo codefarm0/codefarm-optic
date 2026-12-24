@@ -41,7 +41,7 @@ public final class EndpointQuery {
         HttpStats stats = HttpStats.of(buckets);
         return new EndpointDetailView(
                 range,
-                EndpointRow.of(endpoint, stats, range),
+                EndpointRow.of(scope.service(), endpoint, stats, range),
                 HttpSeries.of(range, buckets),
                 outcomes(stats),
                 ExceptionCount.top(stats.exceptions(), TOP_EXCEPTIONS),

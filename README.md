@@ -12,11 +12,13 @@ logs, traces and business metrics for your application, with no agent, collector
 | Page | What you get |
 |---|---|
 | **Overview** | Requests per minute, p50/p95/p99 latency, error rate, latency chart, errors by type, busiest endpoints, business metrics |
+| **Services** | Every service that reports here, with requests, latency, errors and last contact (0.2.0, shown when there is more than one) |
+| **Service map** | Which services call each other, drawn from recorded requests, with calls per minute, times and errors (0.2.0, shown when there is more than one service) |
 | **Endpoints** | RED metrics per route, sortable; per-endpoint charts, responses by outcome, top exceptions, slowest traces |
 | **Traces** | Recent, slowest and failed traces; the path of each request through your components as an animated diagram, nested steps or waterfall; the trace's own log lines |
 | **Logs** | Live tail with level, text and trace-id filters; every line links to its trace |
 | **Business** | Your own counters, gauges and timers (config rules, annotations or code) |
-| **Instances / Config** | Running instance, effective configuration, which features are active and why |
+| **Instances / Config** | Running instances, effective configuration, which features are active and why |
 
 ## Requirements
 
@@ -103,6 +105,30 @@ curl 'http://localhost:8080/demo/load?rps=20&errorRate=0.05'   # runs for 10 min
 open http://localhost:8080/optic
 ```
 
+## Several services, one dashboard (0.2.0, not released yet)
+
+Let one service run Optic and point the others to it:
+
+```yaml
+spring.application.name: payments
+optic.url: http://localhost:8080/optic
+```
+
+A service with `optic.url` has no dashboard of its own. You get one place for the metrics, logs and traces of all of
+them, and a request that crosses services is **one** diagram. If the dashboard is down, the other services keep working.
+
+Try it with the sample app, one command per terminal. Then open <http://localhost:8080/optic/services>:
+
+```bash
+./gradlew :optic-sample-app:bootRun --args='--spring.profiles.active=orders,demo'
+./gradlew :optic-sample-app:bootRun --args='--spring.profiles.active=payments'
+./gradlew :optic-sample-app:bootRun --args='--spring.profiles.active=ledger'
+curl 'http://localhost:8080/demo/load?rps=20'
+```
+
+Containers and other machines need a token. Details and limits:
+[One Optic for several services](docs/CONFIGURATION.md#one-optic-for-several-services).
+
 ## Request path (0.2.0, not released yet)
 
 Open a trace to see every Spring component the request went through, with timings and the step that failed:
@@ -169,7 +195,7 @@ opticMetrics.gauge("cart.open", carts, Carts::openCount);
 - **Access.** Keep `optic.ui.access` at `LOCALHOST` or use `ROLE` with Spring Security. Never `ANY` on a public network.
 - **Memory.** Everything is bounded: typically 15–25 MB, about 65 MB with every cap full, and up to 130 MB if every trace crosses 100 components. See the [memory budget](docs/CONFIGURATION.md#memory-budget).
 - **Privacy.** Optic never stores request bodies, headers, cookies or query strings. Sensitive span attributes (`password`, `token`, `authorization`, …) are masked.
-- **Data lives in memory** in v1: it is per instance and gone after a restart. Shared stores (Redis, JDBC) and a standalone Optic server are planned for v2.
+- **Data lives in memory** and is gone after a restart. Storing it in a database is planned.
 
 All settings: [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 

@@ -47,6 +47,7 @@ public record BusinessSample(
         double mergedValue = type == BusinessMetricType.GAUGE ? later.value : value + later.value;
         LatencyHistogram mergedTiming =
                 timing == null ? later.timing : later.timing == null ? timing : timing.merge(later.timing);
-        return new BusinessSample(instance, name, type, tags, bucketStart, mergedValue, mergedTiming);
+        return new BusinessSample(
+                instance.latest(later.instance), name, type, tags, bucketStart, mergedValue, mergedTiming);
     }
 }

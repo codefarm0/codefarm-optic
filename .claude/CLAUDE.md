@@ -34,6 +34,7 @@ Embedded observability starter for Spring Boot ("Trace it. Fix it. Ship it.").
 ./gradlew :optic-spring-boot:securityTest   # UI access modes with Spring Security on the classpath
 ./gradlew :optic-sample-app:bootRun   # then open http://localhost:8080/optic
 ./gradlew :optic-sample-app:bootRun --args='--spring.profiles.active=demo'   # + /demo/load?rps=20&errorRate=0.05
+# Three services, one Optic: run the sample with the profiles orders,demo / payments / ledger, one terminal each
 ./gradlew publishToMavenLocal         # try the starter in another app
 git tag vX.Y.Z && git push origin vX.Y.Z   # release: CI uploads to Maven Central, then press Publish in the portal; update CHANGELOG.md first
 ```

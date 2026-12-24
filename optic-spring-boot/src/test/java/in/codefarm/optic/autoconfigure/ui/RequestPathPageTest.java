@@ -127,8 +127,108 @@ class RequestPathPageTest {
         }
 
         String reduced = page("?view=flow");
-        assertThat(reduced).contains("+40 more", "view=flow&amp;all=true").doesNotContain("C39.run");
+        assertThat(reduced).contains("+40 more", "&amp;all=true", "and 35 more").doesNotContain("C39.run");
         assertThat(page("?view=flow&all=true")).contains("C39.run").doesNotContain("+40 more");
+    }
+
+    @Test
+    void servicesOpenAndCloseWithPlainLinks() throws Exception {
+        twoServices(null);
+
+        String closed = page("?view=flow&open=none");
+        assertThat(closed)
+                .contains("aria-label=\"Expand payments\"", "aria-label=\"Expand shop\"", "Expand all", "1 class")
+                .contains("open=remote", "open=all")
+                .doesNotContain("class=\"node");
+        String one = page("?view=flow&open=remote");
+        assertThat(one).contains("aria-label=\"Collapse payments\"", "aria-label=\"Expand shop\"", "open=none");
+        assertThat(page("?view=flow&open=all"))
+                .contains("aria-label=\"Collapse payments\"", "aria-label=\"Collapse shop\"")
+                .containsPattern("id=\"flow-expand\"[^>]*aria-disabled=\"true\"");
+    }
+
+    @Test
+    void diagramIsDrawnForTheReportedWidth() throws Exception {
+        twoServices(null);
+        page("");
+
+        String fragment = get("/optic/fragments/flow?traceId=" + traceId + "&width=500&open=all&spanId=remote");
+        assertThat(fragment)
+                .contains("id=\"flow-view\"", "data-room=\"500\"", "span=remote")
+                .doesNotContain("<html", "id=\"span-panel\"");
+        assertThat(get("/optic/fragments/flow?traceId=" + traceId + "&width=-5&open=unknown,%3Cb%3E"))
+                .contains("data-room=\"280\"")
+                .doesNotContain("<b>\"");
+    }
+
+    @Test
+    void singleServiceHasNothingToCollapse() throws Exception {
+        networkTrace();
+
+        assertThat(page("?view=flow"))
+                .contains("PaymentClient")
+                .doesNotContain("Expand all", "Collapse all", "class=\"toggle\"");
+    }
+
+    @Test
+    void servicesAndCallsHaveDetails() throws Exception {
+        twoServices("CardException");
+        // With several services the page starts with the one the headline is about.
+        assertThat(page("?view=flow&open=none")).contains("Selected service", "Failed here");
+
+        assertThat(get("/optic/fragments/span?traceId=" + traceId + "&spanId=remote&view=flow"))
+                .contains("Selected service", "called by", "PaymentClient.charge", "Status 502")
+                .contains("payments@h:1", "time inside", "slowest classes", "Gateway.charge", "failed in")
+                .contains("CardException", "Logs of payments in this trace", "Overview of payments");
+        assertThat(get("/optic/fragments/span?traceId=" + traceId + "&spanId=call&view=flow"))
+                .contains("Selected network call", "shop → payments", "goes to", "in payments", "on the way", "20 ms");
+        assertThat(get("/optic/fragments/span?traceId=" + traceId + "&spanId=charge&view=flow"))
+                .contains("Selected step", "runs in", "data-service=\"remote\"");
+    }
+
+    @Test
+    void failedServiceNamesTheExceptionOfItsStep() throws Exception {
+        newTrace("502", "BadGateway");
+        var payments = new InstanceId("payments", "h", 1, start);
+        span("call", "service", "http post", SpanKind.CLIENT, 50, 80, "BadGateway", target());
+        // An exception handler answered, so the request itself carries no exception.
+        spans.add(new SpanRecord(
+                traceId,
+                "remote",
+                "call",
+                "http post /pay",
+                SpanKind.SERVER,
+                payments,
+                start.plusMillis(60),
+                Duration.ofMillis(60),
+                SpanStatus.ERROR,
+                null,
+                null,
+                Map.of("status", "504")));
+        remote(
+                payments,
+                "charge",
+                "remote",
+                "Gateway.charge",
+                SpanKind.INTERNAL,
+                61,
+                55,
+                "GatewayTimeout",
+                Map.of(SpanRecord.COMPONENT_ATTRIBUTE, "service"));
+        page("");
+
+        assertThat(get("/optic/fragments/span?traceId=" + traceId + "&spanId=remote&view=flow"))
+                .contains("<strong>GatewayTimeout</strong>");
+    }
+
+    @Test
+    void callToAServiceWithoutOpticSaysSo() throws Exception {
+        networkTrace();
+        page("");
+
+        assertThat(get("/optic/fragments/span?traceId=" + traceId + "&spanId=call&view=flow"))
+                .contains("shop → payments.example.com", "this service does not send its data here")
+                .doesNotContain("on the way");
     }
 
     @Test
@@ -187,6 +287,49 @@ class RequestPathPageTest {
         newTrace("200", null);
         component("client", "service", "PaymentClient.charge", 40, 100, null);
         span("call", "client", "http post", SpanKind.CLIENT, 50, 80, null, target());
+    }
+
+    private void twoServices(@Nullable String error) {
+        newTrace("200", error);
+        component("client", "service", "PaymentClient.charge", 40, 100, error);
+        span("call", "client", "http post", SpanKind.CLIENT, 50, 80, error, target());
+        var payments = new InstanceId("payments", "h", 1, start);
+        remote(payments, "remote", "call", "http post /pay", SpanKind.SERVER, 60, 60, error, Map.of("status", "502"));
+        remote(
+                payments,
+                "charge",
+                "remote",
+                "Gateway.charge",
+                SpanKind.INTERNAL,
+                61,
+                55,
+                error,
+                Map.of(SpanRecord.COMPONENT_ATTRIBUTE, "service"));
+    }
+
+    private void remote(
+            InstanceId instance,
+            String id,
+            String parent,
+            String name,
+            SpanKind kind,
+            long at,
+            long millis,
+            @Nullable String error,
+            Map<String, String> attributes) {
+        spans.add(new SpanRecord(
+                traceId,
+                id,
+                parent,
+                name,
+                kind,
+                instance,
+                start.plusMillis(at),
+                Duration.ofMillis(millis),
+                error == null ? SpanStatus.OK : SpanStatus.ERROR,
+                error,
+                null,
+                attributes));
     }
 
     private void failedTrace() {

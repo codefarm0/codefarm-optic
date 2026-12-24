@@ -11,6 +11,8 @@ dependencies {
     api(libs.opentelemetry.sdk.trace)
     api(libs.spring.context)
     implementation(libs.slf4j.api)
+    // Batches sent to another Optic. The starter brings no Jackson 3 otherwise.
+    implementation(libs.jackson.databind)
 
     // Optional at runtime: only used when present on the host classpath.
     compileOnly(libs.logback.classic)

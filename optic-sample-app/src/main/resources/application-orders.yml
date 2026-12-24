@@ -1,0 +1,6 @@
+# Three-service demo, service 1 of 3: takes orders and keeps the data of all three (http://localhost:8080/optic).
+spring:
+  application:
+    name: orders
+sample:
+  payments-url: http://localhost:8181

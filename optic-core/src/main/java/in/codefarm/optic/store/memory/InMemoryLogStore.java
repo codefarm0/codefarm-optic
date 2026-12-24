@@ -7,30 +7,35 @@ import in.codefarm.optic.store.spi.LogStore;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
-import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Consumer;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Ring buffer of the most recent log records with a traceId index (LLD §7.3). Text search is a case-insensitive
- * {@code contains} over message and logger, which is fast enough at the default 10,000 records.
+ * The most recent log records with a traceId index (LLD §7.3). When full, the application with the most records loses
+ * its oldest one, so a noisy service cannot push out the logs of the others (LLD §20.5). Text search is a
+ * case-insensitive {@code contains} over message and logger, which is fast enough at the default 10,000 records.
  */
 public final class InMemoryLogStore implements LogStore {
 
-    private final @Nullable LogRecord[] ring;
-    private final Map<String, ArrayDeque<Long>> sequencesByTrace = new HashMap<>();
+    private final int capacity;
+    private final Map<String, Deque<Entry>> byApplication = new HashMap<>();
+    private final Map<String, LinkedHashSet<Entry>> byTrace = new HashMap<>();
     private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
-    private long nextSequence;
+    private int size;
 
     public InMemoryLogStore(int capacity) {
         if (capacity < 1) {
             throw new IllegalArgumentException("capacity must be positive");
         }
-        this.ring = new LogRecord[capacity];
+        this.capacity = capacity;
     }
 
     @Override
@@ -48,94 +53,87 @@ public final class InMemoryLogStore implements LogStore {
         String text = search.text() == null || search.text().isBlank()
                 ? null
                 : search.text().toLowerCase(Locale.ROOT);
+        List<LogRecord> matches = new ArrayList<>();
         lock.readLock().lock();
         try {
-            List<LogRecord> page = new ArrayList<>(search.limit());
-            Iterator<Long> sequences = newestFirst(search.traceId());
-            while (sequences.hasNext()) {
-                LogRecord candidate = recordAt(sequences.next());
-                if (candidate != null && matches(candidate, search, text)) {
-                    if (page.size() == search.limit()) {
-                        return new LogPage(page, page.getLast().timestamp());
-                    }
-                    page.add(candidate);
+            forEachCandidate(search.traceId(), entry -> {
+                if (matches(entry.log, search, text)) {
+                    matches.add(entry.log);
                 }
-            }
-            return new LogPage(page, null);
+            });
         } finally {
             lock.readLock().unlock();
         }
+        // Services deliver in batches, so arrival order is not time order, and the page cursor is a timestamp.
+        matches.sort(Comparator.comparing(LogRecord::timestamp).reversed());
+        if (matches.size() <= search.limit()) {
+            return new LogPage(matches, null);
+        }
+        List<LogRecord> page = matches.subList(0, search.limit());
+        return new LogPage(page, page.getLast().timestamp());
     }
 
     public int size() {
         lock.readLock().lock();
         try {
-            return (int) Math.min(nextSequence, ring.length);
+            return size;
         } finally {
             lock.readLock().unlock();
         }
     }
 
     private void append(LogRecord log) {
-        int slot = slotOf(nextSequence);
-        LogRecord overwritten = ring[slot];
-        if (overwritten != null && overwritten.traceId() != null) {
-            unindex(overwritten.traceId());
-        }
-        ring[slot] = log;
+        var entry = new Entry(log);
+        byApplication
+                .computeIfAbsent(log.instance().application(), application -> new ArrayDeque<>())
+                .addLast(entry);
         if (log.traceId() != null) {
-            sequencesByTrace
-                    .computeIfAbsent(log.traceId(), id -> new ArrayDeque<>())
-                    .addLast(nextSequence);
+            byTrace.computeIfAbsent(log.traceId(), id -> new LinkedHashSet<>()).add(entry);
         }
-        nextSequence++;
-    }
-
-    /** The overwritten record is the oldest of its trace, so it is always first in that trace's deque. */
-    private void unindex(String traceId) {
-        ArrayDeque<Long> sequences = sequencesByTrace.get(traceId);
-        if (sequences != null) {
-            sequences.pollFirst();
-            if (sequences.isEmpty()) {
-                sequencesByTrace.remove(traceId);
-            }
+        size++;
+        if (size > capacity) {
+            evictFromLargest();
         }
     }
 
-    private Iterator<Long> newestFirst(@Nullable String traceId) {
+    private void evictFromLargest() {
+        Deque<Entry> largest = byApplication.values().stream()
+                .max(Comparator.comparingInt(Deque::size))
+                .orElseThrow();
+        LogRecord evicted = unindex(largest.removeFirst());
+        if (largest.isEmpty()) {
+            byApplication.remove(evicted.instance().application());
+        }
+        size--;
+    }
+
+    private LogRecord unindex(Entry entry) {
+        String traceId = entry.log.traceId();
         if (traceId != null) {
-            ArrayDeque<Long> sequences = sequencesByTrace.get(traceId);
-            return sequences == null ? List.<Long>of().iterator() : sequences.descendingIterator();
+            byTrace.computeIfPresent(traceId, (id, entries) -> {
+                entries.remove(entry);
+                return entries.isEmpty() ? null : entries;
+            });
         }
-        long oldest = Math.max(0, nextSequence - ring.length);
-        return new Iterator<>() {
-            private long next = nextSequence - 1;
-
-            @Override
-            public boolean hasNext() {
-                return next >= oldest;
-            }
-
-            @Override
-            public Long next() {
-                return next--;
-            }
-        };
+        return entry.log;
     }
 
-    private @Nullable LogRecord recordAt(long sequence) {
-        return ring[slotOf(sequence)];
-    }
-
-    private int slotOf(long sequence) {
-        return (int) (sequence % ring.length);
+    /** Newest arrivals first, so records with the same timestamp keep that order after sorting. */
+    private void forEachCandidate(@Nullable String traceId, Consumer<Entry> action) {
+        if (traceId != null) {
+            LinkedHashSet<Entry> entries = byTrace.get(traceId);
+            if (entries != null) {
+                entries.reversed().forEach(action);
+            }
+            return;
+        }
+        byApplication.values().forEach(entries -> entries.descendingIterator().forEachRemaining(action));
     }
 
     private static boolean matches(LogRecord log, LogSearch search, @Nullable String lowerCaseText) {
         Instant before = search.before();
         return search.instances().matches(log.instance())
                 && (search.minLevel() == null || log.level().isAtLeast(search.minLevel()))
-                && (search.traceId() == null || search.traceId().equals(log.traceId()))
                 && (before == null || log.timestamp().isBefore(before))
                 && (lowerCaseText == null || containsText(log, lowerCaseText));
     }
@@ -143,5 +141,14 @@ public final class InMemoryLogStore implements LogStore {
     private static boolean containsText(LogRecord log, String lowerCaseText) {
         return log.message().toLowerCase(Locale.ROOT).contains(lowerCaseText)
                 || log.logger().toLowerCase(Locale.ROOT).contains(lowerCaseText);
+    }
+
+    /** Compared by identity: two equal log lines are still two entries. */
+    private static final class Entry {
+        private final LogRecord log;
+
+        Entry(LogRecord log) {
+            this.log = log;
+        }
     }
 }

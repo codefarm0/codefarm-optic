@@ -28,9 +28,12 @@ public record HttpBucket(
         exceptions = Map.copyOf(exceptions);
     }
 
-    /** Merges another bucket with the same instance, endpoint and start (partial flushes, LLD §8.1). */
+    /**
+     * Merges another bucket with the same instance, endpoint and start: a partial flush (LLD §8.1), or the instance
+     * restarted within the bucket.
+     */
     public HttpBucket merge(HttpBucket other) {
-        if (!instance.equals(other.instance)
+        if (!instance.isSameAs(other.instance)
                 || !endpoint.equals(other.endpoint)
                 || !bucketStart.equals(other.bucketStart)) {
             throw new IllegalArgumentException("Can only merge buckets of the same series and start");
@@ -38,7 +41,7 @@ public record HttpBucket(
         Map<String, Long> mergedExceptions = new HashMap<>(exceptions);
         other.exceptions.forEach((type, n) -> mergedExceptions.merge(type, n, Long::sum));
         return new HttpBucket(
-                instance,
+                instance.latest(other.instance),
                 endpoint,
                 bucketStart,
                 count + other.count,

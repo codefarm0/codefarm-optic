@@ -13,6 +13,8 @@ import org.jspecify.annotations.Nullable;
  * @param name span name
  * @param type what the step is
  * @param application application that ran the step
+ * @param instanceKey instance that ran the step
+ * @param statusCode HTTP status, if known
  * @param target called host for network calls
  * @param method fully qualified method, if known
  * @param calledBy name of the calling step, if any
@@ -29,6 +31,8 @@ public record PathStep(
         String name,
         StepType type,
         String application,
+        String instanceKey,
+        @Nullable String statusCode,
         @Nullable String target,
         @Nullable String method,
         @Nullable String calledBy,

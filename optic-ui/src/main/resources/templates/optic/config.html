@@ -6,6 +6,7 @@
     <div>
       <h1 class="page-title">Config</h1>
       <div class="page-sub"><span>Effective Optic configuration and detected features (read-only)</span></div>
+      <p class="notice" th:if="${ui.hasManyServices()}" th:text="|This page is about ${ui.application()}, which collects the data. The other services have their own settings.|">This page is about orders.</p>
     </div>
   </header>
 

@@ -1,5 +1,8 @@
 package in.codefarm.optic.sample.payment;
 
+import in.codefarm.optic.sample.SampleSettings;
+import in.codefarm.optic.sample.ledger.LedgerEntry;
+import in.codefarm.optic.sample.ledger.RemoteLedger;
 import io.micrometer.observation.annotation.Observed;
 import java.time.Duration;
 import java.util.UUID;
@@ -13,18 +16,27 @@ import org.springframework.stereotype.Component;
 public class PaymentClient {
 
     private static final Logger log = LoggerFactory.getLogger(PaymentClient.class);
-    private static final double TIMEOUT_RATE = 0.05;
+
+    private final RemoteLedger ledger;
+    private final double timeoutRate;
+
+    public PaymentClient(RemoteLedger ledger, SampleSettings settings) {
+        this.ledger = ledger;
+        this.timeoutRate = settings.paymentTimeoutRate();
+    }
 
     @Observed(name = "payment.gateway", contextualName = "PaymentClient.charge")
     public PaymentResult charge(PaymentRequest request) {
         ThreadLocalRandom random = ThreadLocalRandom.current();
         pause(Duration.ofMillis(random.nextLong(50, 901)));
-        if (random.nextDouble() < TIMEOUT_RATE) {
+        if (random.nextDouble() < timeoutRate) {
             log.warn("Payment gateway timeout for order {}", request.orderId());
             throw new PaymentTimeoutException(request.orderId());
         }
         log.info("Charged {} for order {}", request.amount(), request.orderId());
-        return new PaymentResult(UUID.randomUUID().toString(), request.orderId(), "CHARGED");
+        String paymentId = UUID.randomUUID().toString();
+        ledger.book(new LedgerEntry(paymentId, request.amount()));
+        return new PaymentResult(paymentId, request.orderId(), "CHARGED");
     }
 
     private static void pause(Duration duration) {

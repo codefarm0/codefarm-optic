@@ -10,6 +10,7 @@
         <span class="mono" th:text="${endpoint.route()}">route</span>
       </nav>
       <h1 class="page-title mono" th:text="${endpoint.label()}">GET /</h1>
+      <div class="page-sub" th:if="${ui.hasManyServices()}" th:text="${ui.service() ?: 'All services'}">service</div>
     </div>
     <div th:replace="~{optic/fragments/controls :: controls}"></div>
   </header>

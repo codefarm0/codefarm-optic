@@ -93,7 +93,20 @@ final class TracePaths {
     RequestPath path() {
         SpanRecord root = spans.getFirst();
         var summary = new TraceSummary(
-                "t1", root.name(), null, root.start(), root.duration(), root.status(), spans.size(), root.instance());
+                "t1",
+                root.name(),
+                null,
+                root.start(),
+                root.duration(),
+                root.status(),
+                spans.size(),
+                root.instance(),
+                List.of());
         return RequestPathBuilder.build(new TraceDetail(summary, spans));
+    }
+
+    /** With all the space it needs and every service open. */
+    static FlowOptions wide(boolean all) {
+        return new FlowOptions(10_000, OpenServices.all(), all);
     }
 }

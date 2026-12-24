@@ -27,17 +27,17 @@ class BusinessMeterSamplerTest {
             new InMemoryMetricStore(clock, Duration.ofSeconds(10), Duration.ofHours(1), 100);
     private final BusinessTimings timings = new BusinessTimings();
     private final BusinessMeterSampler sampler =
-            new BusinessMeterSampler(() -> registry, store, timings, Duration.ofSeconds(10));
+            new BusinessMeterSampler(() -> registry, timings, Duration.ofSeconds(10));
     private final MicrometerOpticMetrics metrics = new MicrometerOpticMetrics(() -> registry);
 
     @Test
     void writesCounterDeltasPerFlush() {
         Counter counter = metrics.counter("orders.placed", "channel", "web");
         counter.increment(3);
-        sampler.onFlush(clock.instant(), INSTANCE_A);
+        store.writeBusiness(sampler.sample(clock.instant(), INSTANCE_A));
         counter.increment(2);
-        sampler.onFlush(clock.instant().plusSeconds(2), INSTANCE_A);
-        sampler.onFlush(clock.instant().plusSeconds(4), INSTANCE_A);
+        store.writeBusiness(sampler.sample(clock.instant().plusSeconds(2), INSTANCE_A));
+        store.writeBusiness(sampler.sample(clock.instant().plusSeconds(4), INSTANCE_A));
 
         BusinessSample sample = single("orders.placed");
         assertThat(sample.value()).isEqualTo(5);
@@ -49,9 +49,9 @@ class BusinessMeterSamplerTest {
     void writesLatestGaugeValue() {
         var open = new AtomicInteger(4);
         metrics.gauge("cart.open", open, AtomicInteger::get);
-        sampler.onFlush(clock.instant(), INSTANCE_A);
+        store.writeBusiness(sampler.sample(clock.instant(), INSTANCE_A));
         open.set(9);
-        sampler.onFlush(clock.instant(), INSTANCE_A);
+        store.writeBusiness(sampler.sample(clock.instant(), INSTANCE_A));
 
         assertThat(single("cart.open").value()).isEqualTo(9);
     }
@@ -61,7 +61,7 @@ class BusinessMeterSamplerTest {
         Timer timer = metrics.timer("payment.duration");
         record(timer, 20);
         record(timer, 800);
-        sampler.onFlush(clock.instant(), INSTANCE_A);
+        store.writeBusiness(sampler.sample(clock.instant(), INSTANCE_A));
 
         BusinessSample sample = single("payment.duration");
         assertThat(sample.value()).isEqualTo(2);
@@ -74,7 +74,7 @@ class BusinessMeterSamplerTest {
         Timer timer = metrics.timer("search.duration");
         timer.record(Duration.ofMillis(100));
         timer.record(Duration.ofMillis(300));
-        sampler.onFlush(clock.instant(), INSTANCE_A);
+        store.writeBusiness(sampler.sample(clock.instant(), INSTANCE_A));
 
         BusinessSample sample = single("search.duration");
         assertThat(sample.timing().totalCount()).isEqualTo(2);
@@ -84,7 +84,7 @@ class BusinessMeterSamplerTest {
     @Test
     void ignoresMetersWithoutBusinessTag() {
         registry.counter("http.client.requests").increment();
-        sampler.onFlush(clock.instant(), INSTANCE_A);
+        store.writeBusiness(sampler.sample(clock.instant(), INSTANCE_A));
 
         assertThat(store.queryBusiness(all())).isEmpty();
     }

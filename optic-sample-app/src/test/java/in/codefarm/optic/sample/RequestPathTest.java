@@ -38,8 +38,12 @@ class RequestPathTest {
         assertThat(spans)
                 .extracting(WaterfallSpan::name)
                 .containsExactly(
-                        "http post /api/orders", "OrderController.place", "OrderService.place", "ProductCatalog.find");
-        assertThat(spans).extracting(WaterfallSpan::depth).containsExactly(0, 1, 2, 3);
+                        "http post /api/orders",
+                        "OrderController.place",
+                        "OrderService.place",
+                        "ProductCatalog.find",
+                        "RemotePayments.charge");
+        assertThat(spans).extracting(WaterfallSpan::depth).containsExactly(0, 1, 2, 3, 3);
         assertThat(spans.get(1).attributes()).containsEntry("optic.component", "controller");
         assertThat(spans.get(3).attributes()).containsEntry("optic.component", "component");
     }

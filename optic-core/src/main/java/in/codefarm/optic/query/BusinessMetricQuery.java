@@ -37,11 +37,17 @@ public final class BusinessMetricQuery {
     }
 
     public List<BusinessCard> list(TimeRange range, InstanceScope scope) {
-        Map<String, List<BusinessSample>> byName =
+        // By name, then service: two services may use the same metric name for different things.
+        Map<String, Map<String, List<BusinessSample>>> byName =
                 metrics.queryBusiness(new BusinessQuery(scope.toFilter(), range.from(), range.to(), null)).stream()
-                        .collect(Collectors.groupingBy(BusinessSample::name, TreeMap::new, Collectors.toList()));
+                        .collect(Collectors.groupingBy(
+                                BusinessSample::name,
+                                TreeMap::new,
+                                Collectors.groupingBy(
+                                        sample -> sample.instance().application(), TreeMap::new, Collectors.toList())));
         List<BusinessCard> cards = new ArrayList<>(byName.size());
-        byName.forEach((name, samples) -> cards.add(card(name, samples, range)));
+        byName.forEach((name, byService) ->
+                byService.forEach((service, samples) -> cards.add(card(service, name, samples, range))));
         return cards;
     }
 
@@ -53,22 +59,31 @@ public final class BusinessMetricQuery {
         return new SeriesSet(range.stepStartsEpochSeconds(), series);
     }
 
-    private static BusinessCard card(String name, List<BusinessSample> samples, TimeRange range) {
+    private static BusinessCard card(String service, String name, List<BusinessSample> samples, TimeRange range) {
         BusinessMetricType type = samples.getFirst().type();
         List<@Nullable Double> series = steps(samples, range);
         return switch (type) {
-            case GAUGE -> new BusinessCard(name, type, latestTotal(samples), 0, null, null, series, List.of());
+            case GAUGE -> new BusinessCard(service, name, type, latestTotal(samples), 0, null, null, series, List.of());
             case COUNTER -> {
                 double total =
                         samples.stream().mapToDouble(BusinessSample::value).sum();
                 yield new BusinessCard(
-                        name, type, total, perMinute(total, range), null, null, series, breakdown(samples, total));
+                        service,
+                        name,
+                        type,
+                        total,
+                        perMinute(total, range),
+                        null,
+                        null,
+                        series,
+                        breakdown(samples, total));
             }
             case TIMER -> {
                 double calls =
                         samples.stream().mapToDouble(BusinessSample::value).sum();
                 LatencyHistogram timing = merged(samples);
                 yield new BusinessCard(
+                        service,
                         name,
                         type,
                         calls,

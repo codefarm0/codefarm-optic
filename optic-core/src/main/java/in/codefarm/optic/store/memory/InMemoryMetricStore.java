@@ -57,7 +57,8 @@ public final class InMemoryMetricStore implements MetricStore {
             if (bucket.bucketStart().isBefore(oldest)) {
                 continue;
             }
-            var key = new HttpSeriesKey(bucket.instance().key(), bucket.endpoint());
+            var key = new HttpSeriesKey(
+                    bucket.instance().application(), bucket.instance().key(), bucket.endpoint());
             BucketRing<HttpBucket> ring = ringFor(httpSeries, key, HttpBucket::bucketStart, HttpBucket::merge);
             if (ring != null) {
                 ring.write(bucket);
@@ -72,7 +73,8 @@ public final class InMemoryMetricStore implements MetricStore {
             if (sample.bucketStart().isBefore(oldest)) {
                 continue;
             }
-            var key = new BusinessSeriesKey(sample.instance().key(), sample.name(), sample.tagsKey());
+            var key = new BusinessSeriesKey(
+                    sample.instance().application(), sample.instance().key(), sample.name(), sample.tagsKey());
             BucketRing<BusinessSample> ring =
                     ringFor(businessSeries, key, BusinessSample::bucketStart, BusinessSample::merge);
             if (ring != null) {
@@ -86,7 +88,7 @@ public final class InMemoryMetricStore implements MetricStore {
         Instant from = latest(query.from(), oldestRetained());
         List<HttpBucket> result = new ArrayList<>();
         httpSeries.forEach((key, ring) -> {
-            if (query.instances().matchesKey(key.instanceKey())
+            if (query.instances().matches(key.application(), key.instanceKey())
                     && (query.endpoint() == null || query.endpoint().equals(key.endpoint()))) {
                 result.addAll(ring.read(from, query.to()));
             }
@@ -99,7 +101,7 @@ public final class InMemoryMetricStore implements MetricStore {
         Instant from = latest(query.from(), oldestRetained());
         List<BusinessSample> result = new ArrayList<>();
         businessSeries.forEach((key, ring) -> {
-            if (query.instances().matchesKey(key.instanceKey())
+            if (query.instances().matches(key.application(), key.instanceKey())
                     && (query.name() == null || query.name().equals(key.name()))) {
                 result.addAll(ring.read(from, query.to()));
             }
@@ -152,7 +154,7 @@ public final class InMemoryMetricStore implements MetricStore {
         return a.isAfter(b) ? a : b;
     }
 
-    private record HttpSeriesKey(String instanceKey, EndpointKey endpoint) {}
+    private record HttpSeriesKey(String application, String instanceKey, EndpointKey endpoint) {}
 
-    private record BusinessSeriesKey(String instanceKey, String name, String tagsKey) {}
+    private record BusinessSeriesKey(String application, String instanceKey, String name, String tagsKey) {}
 }

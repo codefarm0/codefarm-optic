@@ -12,7 +12,6 @@ import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
-import org.jspecify.annotations.Nullable;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -21,7 +20,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 @ControllerAdvice(basePackageClasses = OpticModelAdvice.class)
 public class OpticModelAdvice {
 
-    private static final Set<String> SHARED_PARAMS = Set.of("range", "instance");
+    private static final Set<String> SHARED_PARAMS = Set.of("range", "service", "instance");
 
     private final UiSettings settings;
     private final InstanceQuery instances;
@@ -38,7 +37,8 @@ public class OpticModelAdvice {
     public UiContext ui(
             HttpServletRequest request,
             @RequestParam(name = "range", defaultValue = "") String range,
-            @RequestParam(name = "instance", required = false) @Nullable String instance) {
+            @RequestParam(name = "service", defaultValue = "") String service,
+            @RequestParam(name = "instance", defaultValue = "") String instance) {
         RangePreset preset = RangePreset.parse(range);
         return new UiContext(
                 settings.path(),
@@ -46,8 +46,12 @@ public class OpticModelAdvice {
                 currentParams(request),
                 preset,
                 TimeRange.ending(clock.instant(), preset),
-                instance == null || instance.isBlank() ? null : instance,
-                instances.list(),
+                service.isBlank() ? null : service,
+                instances.services(),
+                instance.isBlank() || !belongsTo(instance, service) ? null : instance,
+                instances.list().stream()
+                        .filter(row -> service.isBlank() || row.application().equals(service))
+                        .toList(),
                 settings.application(),
                 settings.assetVersion());
     }
@@ -55,6 +59,11 @@ public class OpticModelAdvice {
     @ModelAttribute("fmt")
     public Formatters fmt() {
         return formatters;
+    }
+
+    /** Choosing another service keeps the old instance in the submitted form. */
+    private static boolean belongsTo(String instanceKey, String service) {
+        return service.isBlank() || instanceKey.startsWith(service + "@");
     }
 
     private String currentPath(HttpServletRequest request) {

@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<body>
+
+<!-- Link to another part of the same request. Needs: trace, shownView. -->
+<a class="go" th:fragment="go(target, label)" th:data-span="${target.spanId()}"
+   th:data-service="${trace.path().visitOf(target).id()}"
+   th:href="@{${ui.traceHref(trace.summary().traceId(), shownView, target.spanId())}}"
+   th:hx-get="@{${ui.spanFragmentHref(trace.summary().traceId(), shownView, target.spanId())}}"
+   hx-target="#span-panel" hx-swap="outerHTML" th:text="${label}">OrderService.place</a>
+
+<!-- What a service did for this request. Needs: trace, visit, selected, shownView. -->
+<th:block th:fragment="service">
+  <dt>called by</dt>
+  <dd th:if="${visit.call() == null}">the client, or a service that is not in this trace</dd>
+  <dd th:if="${visit.call() != null}" th:with="from=${trace.path().visitOf(visit.call())}"><th:block th:if="${visit.caller() != null and visit.caller().spanId() != from.id()}"><a th:replace="~{optic/fragments/panel :: go(${visit.caller()}, ${visit.caller().name()})}">PaymentClient.charge</a> in </th:block><a th:replace="~{optic/fragments/panel :: go(${from.entry()}, ${from.name()})}">orders</a></dd>
+  <dt>endpoint</dt><dd th:text="${visit.entry().name()}">http post /pay</dd>
+  <dt>instance</dt><dd th:text="${visit.entry().instanceKey()}">payments@host:8080</dd>
+  <dt>time inside</dt><dd th:text="|${fmt.duration(visit.inside())} of ${fmt.duration(visit.entry().duration())}|">20 ms of 30 ms</dd>
+  <dt>waiting</dt><dd th:text="${visit.calls().isEmpty() ? 'none, it calls no other service' : fmt.duration(visit.waiting()) + ' for other services'}">10 ms for other services</dd>
+  <th:block th:if="${!visit.calls().isEmpty()}">
+    <dt>calls</dt>
+    <dd><div th:each="call : ${visit.calls()}"><a th:replace="~{optic/fragments/panel :: go(${call}, ${trace.path().calledName(call)})}">ledger</a> <th:block th:text="${fmt.duration(call.duration())}">10 ms</th:block></div></dd>
+  </th:block>
+  <th:block th:if="${!visit.steps().isEmpty()}">
+    <dt>slowest classes</dt>
+    <dd><div th:each="slow : ${visit.slowest(3)}"><a th:replace="~{optic/fragments/panel :: go(${slow}, ${slow.name()})}">Gateway.charge</a> <th:block th:text="${fmt.duration(slow.ownTime())}">10 ms</th:block></div></dd>
+  </th:block>
+  <th:block th:if="${visit.failedStep().isPresent()}">
+    <dt>failed in</dt><dd><a th:replace="~{optic/fragments/panel :: go(${visit.failedStep().get()}, ${visit.failedStep().get().name()})}">Gateway.charge</a></dd>
+  </th:block>
+</th:block>
+
+<!-- A call from one service to another. Needs: trace, step, shownView. -->
+<th:block th:fragment="call" th:with="reached=${trace.path().visitsBy(step)}">
+  <dt>goes to</dt>
+  <dd th:if="${reached.isEmpty()}" th:text="${step.target()}">payments.example.com</dd>
+  <dd th:unless="${reached.isEmpty()}"><div th:each="visit : ${reached}"><a th:replace="~{optic/fragments/panel :: go(${visit.entry()}, ${visit.name()})}">payments</a> <th:block th:text="${visit.entry().name()}">http post /pay</th:block></div></dd>
+  <th:block th:if="${reached.size() == 1}">
+    <dt th:text="|in ${reached.get(0).name()}|">in payments</dt><dd th:text="${fmt.duration(reached.get(0).entry().duration())}">20 ms</dd>
+    <dt>on the way</dt><dd th:text="|${fmt.duration(reached.get(0).onTheWay())} network and connection|">2 ms</dd>
+  </th:block>
+  <th:block th:if="${reached.isEmpty()}">
+    <dt>inside</dt><dd>not visible: this service does not send its data here</dd>
+  </th:block>
+</th:block>
+
+<div class="links" th:fragment="links" th:with="route=${selected.attributes().get('http.route')}">
+  <a th:href="@{${ui.serviceHref('/logs', visit.name(), 'traceId', trace.summary().traceId())}}" th:text="|Logs of ${visit.name()} in this trace|">Logs</a>
+  <a th:href="@{${ui.serviceHref(visit.name())}}" th:text="|Overview of ${visit.name()}|">Overview</a>
+  <a th:if="${route != null}" th:href="@{${ui.serviceHref('/traces', visit.name(), 'route', route)}}">Other traces of this endpoint</a>
+</div>
+</body>
+</html>

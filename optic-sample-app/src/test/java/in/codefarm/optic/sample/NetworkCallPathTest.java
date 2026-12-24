@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import in.codefarm.optic.collect.buffer.SignalFlusher;
+import in.codefarm.optic.query.FlowOptions;
+import in.codefarm.optic.query.OpenServices;
 import in.codefarm.optic.query.PathStep;
 import in.codefarm.optic.query.RequestPath;
 import in.codefarm.optic.query.StepType;
@@ -56,7 +58,9 @@ class NetworkCallPathTest {
         assertThat(path.steps().get(3).target()).isEqualTo("localhost");
         assertThat(path.statusCode()).isEqualTo("200");
         assertThat(path.waiting()).isPositive();
-        assertThat(path.flow(false).boxes()).hasSize(2);
+        assertThat(path.flow(new FlowOptions(1400, OpenServices.automatic(), false))
+                        .boxes())
+                .hasSize(2);
     }
 
     @Test

@@ -7,7 +7,7 @@
       <h1 class="page-title">Overview</h1>
       <div class="page-sub">
         <span class="live-dot ping" aria-hidden="true"></span>
-        <span th:text="|Live · ${ui.application()} · last ${ui.range().label()}|">Live</span>
+        <span th:text="|Live · ${ui.service() ?: (ui.hasManyServices() ? ui.services().size() + ' services' : ui.application())} · last ${ui.range().label()}|">Live</span>
       </div>
     </div>
     <div th:replace="~{optic/fragments/controls :: controls}"></div>
@@ -131,16 +131,17 @@
         <tbody>
         <tr th:each="row : ${overview.busiest()}" th:with="hot=${overview.isHot(row)}">
           <td class="endpoint">
-            <a th:href="@{${ui.endpointHref(row.endpoint())}}">
+            <a th:href="@{${ui.endpointHref(row)}}">
               <span class="method" th:classappend="${row.endpoint().method() == 'GET'} ? 'get'" th:text="${row.endpoint().method()}">GET</span>
               <span th:text="${row.endpoint().route()}">/</span>
             </a>
+            <div class="muted" th:if="${ui.hasManyServices()}" th:text="${row.service()}">service</div>
           </td>
           <td class="num" th:text="${fmt.rate(row.perMinute())}">0</td>
           <td class="num" th:classappend="${hot} ? 'hot'" th:text="${fmt.duration(row.p95())}">0 ms</td>
           <td class="num" th:classappend="${row.serverErrors() > 0} ? 'hot'" th:text="|${fmt.percent(row.errorRate())}%|">0%</td>
           <td class="load"><div class="track thin"><span class="fill grow" th:style="${fmt.width(row.requests(), overview.maxEndpointRequests())}"></span></div></td>
-          <td class="num"><a th:href="@{${ui.tracesHref(row.endpoint())}}">Traces</a></td>
+          <td class="num"><a th:href="@{${ui.tracesHref(row)}}">Traces</a></td>
         </tr>
         </tbody>
       </table>

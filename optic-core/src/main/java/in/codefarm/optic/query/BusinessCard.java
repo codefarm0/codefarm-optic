@@ -10,6 +10,7 @@ import org.jspecify.annotations.Nullable;
 /**
  * One business metric summarised over a time range.
  *
+ * @param service application that reports the metric
  * @param name metric name
  * @param type counter, gauge or timer
  * @param value counter: total in range; gauge: latest value; timer: number of calls
@@ -20,6 +21,7 @@ import org.jspecify.annotations.Nullable;
  * @param breakdown top values of the first tag, if any
  */
 public record BusinessCard(
+        String service,
         String name,
         BusinessMetricType type,
         double value,

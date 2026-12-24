@@ -1,6 +1,8 @@
 package in.codefarm.optic.store.memory;
 
+import static in.codefarm.optic.testing.Fixtures.PAYMENTS;
 import static in.codefarm.optic.testing.Fixtures.T0;
+import static in.codefarm.optic.testing.Fixtures.from;
 import static in.codefarm.optic.testing.Fixtures.span;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -225,5 +227,41 @@ class InMemoryTraceStoreTest {
                 span.errorType(),
                 span.errorMessage(),
                 attributes);
+    }
+
+    @Test
+    void capsSpansPerServiceWithinATrace() {
+        var store = new InMemoryTraceStore(clock, capOf(2));
+
+        store.write(List.of(
+                span("t1", "a", null, T0, 10),
+                span("t1", "b", "a", T0, 5),
+                span("t1", "c", "a", T0, 5),
+                from(PAYMENTS, serverSpan("t1", "p", "b", T0))));
+
+        assertThat(store.findTrace("t1").orElseThrow().spans())
+                .extracting(SpanRecord::spanId)
+                .containsExactlyInAnyOrder("a", "b", "p");
+    }
+
+    @Test
+    void findsTracesByAnyServiceThatHandledARequest() {
+        var store = new InMemoryTraceStore(clock, InMemoryTraceStore.Limits.defaults());
+        var refund = copy(
+                from(PAYMENTS, span("t1", "p", "a", T0.plusMillis(1), 5)),
+                SpanKind.SERVER,
+                Map.of("http.route", "/refunds"));
+        store.write(List.of(span("t1", "a", null, T0, 10), refund, span("t2", "a", null, T0, 10)));
+
+        assertThat(store.findTraces(search("payments", null)))
+                .extracting(TraceSummary::traceId)
+                .containsExactly("t1");
+        assertThat(store.findTraces(search("payments", "/refunds"))).hasSize(1);
+        assertThat(store.findTraces(search("shop", "/refunds"))).isEmpty();
+        assertThat(store.findTraces(search("shop", null))).hasSize(2);
+    }
+
+    private static TraceSearch search(String application, @Nullable String route) {
+        return new TraceSearch(new InstanceFilter(application, null), T0, T0.plusSeconds(60), route, null, false, 10);
     }
 }

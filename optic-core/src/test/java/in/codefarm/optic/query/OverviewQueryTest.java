@@ -3,10 +3,12 @@ package in.codefarm.optic.query;
 import static in.codefarm.optic.testing.Fixtures.GET_ORDERS;
 import static in.codefarm.optic.testing.Fixtures.INSTANCE_A;
 import static in.codefarm.optic.testing.Fixtures.INSTANCE_B;
+import static in.codefarm.optic.testing.Fixtures.PAYMENTS;
 import static in.codefarm.optic.testing.Fixtures.POST_ORDERS;
 import static in.codefarm.optic.testing.Fixtures.T0;
 import static in.codefarm.optic.testing.Fixtures.latencies;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.assertj.core.api.Assertions.within;
 
 import in.codefarm.optic.histogram.Percentiles;
@@ -25,7 +27,7 @@ class OverviewQueryTest {
     private final MutableClock clock = new MutableClock(T0.plusSeconds(600));
     private final InMemoryMetricStore store =
             new InMemoryMetricStore(clock, Duration.ofSeconds(10), Duration.ofHours(1), 100);
-    private final InMemoryInstanceRegistry registry = new InMemoryInstanceRegistry(clock);
+    private final InMemoryInstanceRegistry registry = new InMemoryInstanceRegistry(clock, Duration.ofHours(1));
     private final OverviewQuery query = new OverviewQuery(store, registry);
     private final TimeRange range = TimeRange.ending(clock.instant(), RangePreset.M15);
 
@@ -50,7 +52,7 @@ class OverviewQueryTest {
     void instanceFilterRestrictsTotals() {
         store.writeHttp(List.of(bucket(INSTANCE_A, T0, 3, 0, 0, 10, 10, 10), bucket(INSTANCE_B, T0, 2, 0, 0, 10, 10)));
 
-        OverviewView view = query.overview(range, new InstanceScope(INSTANCE_B.key()));
+        OverviewView view = query.overview(range, new InstanceScope(null, INSTANCE_B.key()));
 
         assertThat(view.totals().requests()).isEqualTo(2);
     }
@@ -123,5 +125,32 @@ class OverviewQueryTest {
             long... millis) {
         return new HttpBucket(
                 instance, endpoint, start, count, clientErrors, serverErrors, Map.of(), latencies(millis));
+    }
+
+    @Test
+    void sameRouteInTwoServicesGivesTwoRows() {
+        store.writeHttp(List.of(
+                bucket(INSTANCE_A, GET_ORDERS, T0, 2, 0, 0, 10, 10),
+                bucket(INSTANCE_B, GET_ORDERS, T0, 1, 0, 0, 10),
+                bucket(PAYMENTS, GET_ORDERS, T0, 1, 0, 1, 10)));
+
+        OverviewView view = query.overview(range, InstanceScope.all());
+
+        assertThat(view.busiest())
+                .extracting(EndpointRow::service, EndpointRow::requests)
+                .containsExactly(tuple("shop", 3L), tuple("payments", 1L));
+        assertThat(view.failing()).extracting(EndpointRow::service).containsExactly("payments");
+        assertThat(view.isHot(view.busiest().getLast())).isTrue();
+    }
+
+    @Test
+    void serviceFilterRestrictsTotals() {
+        store.writeHttp(List.of(
+                bucket(INSTANCE_A, GET_ORDERS, T0, 2, 0, 0, 10, 10), bucket(PAYMENTS, GET_ORDERS, T0, 1, 0, 0, 10)));
+
+        assertThat(query.overview(range, InstanceScope.ofService("payments"))
+                        .totals()
+                        .requests())
+                .isEqualTo(1);
     }
 }

@@ -41,8 +41,8 @@ public record OverviewView(
 
     /** Whether an endpoint is among the slowest or failing ones, so the UI can highlight it. */
     public boolean isHot(EndpointRow row) {
-        return failing.stream().anyMatch(hot -> hot.endpoint().equals(row.endpoint()))
-                || (slowest.size() > 1 && slowest.getFirst().endpoint().equals(row.endpoint()));
+        return failing.stream().anyMatch(hot -> hot.isSameEndpoint(row))
+                || (slowest.size() > 1 && slowest.getFirst().isSameEndpoint(row));
     }
 
     /** Requests of the busiest endpoint, used to scale load bars. */

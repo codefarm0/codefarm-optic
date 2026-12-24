@@ -8,6 +8,7 @@ import in.codefarm.optic.store.spi.LogStore;
 import in.codefarm.optic.store.spi.TraceDetail;
 import in.codefarm.optic.store.spi.TraceSearch;
 import in.codefarm.optic.store.spi.TraceStore;
+import in.codefarm.optic.store.spi.TraceSummary;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -46,9 +47,12 @@ public final class TraceQuery {
 
     /** Routes seen in stored traces, for the route filter. */
     public List<String> routes(TimeRange range, InstanceScope scope) {
-        var search = new TraceSearch(scope.toFilter(), range.from(), range.to(), null, null, false, ROUTE_SAMPLE);
+        InstanceFilter filter = scope.toFilter();
+        var search = new TraceSearch(filter, range.from(), range.to(), null, null, false, ROUTE_SAMPLE);
         return traces.findTraces(search).stream()
-                .map(summary -> summary.route())
+                .flatMap(summary -> summary.requests().stream())
+                .filter(request -> filter.matches(request.instance()))
+                .map(TraceSummary.Request::route)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toCollection(TreeSet::new))
                 .stream()
@@ -57,10 +61,12 @@ public final class TraceQuery {
 
     public Optional<TraceView> detail(String traceId) {
         return traces.findTrace(traceId)
+                .map(ClockAlignment::align)
                 .map(detail -> new TraceView(
                         TraceRow.of(detail.summary()),
                         waterfall(detail),
                         RequestPathBuilder.build(detail),
+                        SpanTree.of(detail.spans()).roots().stream().anyMatch(root -> root.parentSpanId() != null),
                         logsOf(traceId)));
     }
 

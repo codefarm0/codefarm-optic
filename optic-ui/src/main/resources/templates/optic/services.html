@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org" th:replace="~{optic/layout :: page('Services', 'services', ~{::#page})}">
+<body>
+<div id="page" class="page">
+  <header class="page-header">
+    <div>
+      <h1 class="page-title">Services</h1>
+      <div class="page-sub">
+        <span class="live-dot ping" aria-hidden="true"></span>
+        <span th:text="|Everything that reports to this Optic · last ${ui.range().label()}|">Everything that reports to this Optic</span>
+      </div>
+    </div>
+    <div class="controls"><nav th:replace="~{optic/fragments/controls :: ranges}"></nav></div>
+  </header>
+
+  <section id="services-table" class="card" th:fragment="table"
+           th:hx-get="@{${ui.href('/fragments/services')}}" hx-trigger="every 5s" hx-swap="outerHTML">
+    <div class="table-wrap" th:if="${!rows.isEmpty()}">
+      <table class="table">
+        <thead>
+        <tr>
+          <th scope="col">Service</th>
+          <th scope="col" class="num">Req/min</th>
+          <th scope="col" class="num">p95</th>
+          <th scope="col" class="num">Errors</th>
+          <th scope="col" class="num">Instances</th>
+          <th scope="col" class="num">Last contact</th>
+          <th scope="col">Status</th>
+        </tr>
+        </thead>
+        <tbody>
+        <tr th:each="row : ${rows}">
+          <td class="endpoint"><a th:href="@{${ui.serviceHref(row.name())}}" th:text="${row.name()}">orders</a></td>
+          <td class="num" th:text="${fmt.rate(row.perMinute())}">0</td>
+          <td class="num" th:text="${fmt.duration(row.p95())}">0 ms</td>
+          <td class="num" th:classappend="${row.serverErrors() > 0} ? 'hot'" th:text="|${fmt.percent(row.errorRate())}%|">0%</td>
+          <td class="num" th:text="${row.activeInstances()}">1</td>
+          <td class="num" th:text="|${fmt.elapsed(row.silence())} ago|">2s ago</td>
+          <td><span class="badge" th:classappend="${row.isActive()} ? 'ok' : 'error'" th:text="${row.isActive()} ? 'Connected' : 'Silent'">Connected</span></td>
+        </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="empty" th:if="${rows.isEmpty()}">No service has reported yet.</p>
+    <p class="card-note" th:if="${rows.size() < 2}">To see another service here, set <span class="mono">optic.url</span> in it to the address of this page without <span class="mono">/services</span>.</p>
+  </section>
+</div>
+</body>
+</html>

@@ -2,8 +2,9 @@
 <html lang="en" xmlns:th="http://www.thymeleaf.org">
 <body>
 <!-- One dark business metric card (design: Codefarm Optic UX, business row). Expects 'card'. -->
-<a class="dark-card rise business-card" th:fragment="card(card)" th:href="@{${ui.href('/business', 'metric', card.name())}}">
+<a class="dark-card rise business-card" th:fragment="card(card)" th:href="@{${ui.businessHref(card)}}">
   <span class="key" th:text="${card.name()}">orders.placed</span>
+  <span class="note" th:if="${ui.hasManyServices()}" th:text="${card.service()}">service</span>
   <th:block th:switch="${card.type().name()}">
     <span class="value" th:case="'TIMER'" th:text="${fmt.duration(card.p95())}">0 ms</span>
     <span class="value" th:case="*" th:text="${fmt.number(card.value())}">0</span>

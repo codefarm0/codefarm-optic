@@ -5,6 +5,19 @@ before 1.0, minor versions may change the `optic.*` properties.
 
 ## [Unreleased]
 
+- One Optic for several services: a service with `optic.url` sends its data to another service's Optic and runs no
+  dashboard. The receiving one gets a Services page, a service selector, and service names on every page. Data from
+  other machines or containers needs `optic.token`; `optic.ingest.enabled=false` refuses all of it.
+- Service map: a page that shows which services call each other, counted from the recorded requests, with calls per
+  minute, times, errors and example traces. `optic.metrics.max-connections` limits the connections.
+- The menu can be reduced to icons, and Overview comes first in it.
+- A request that crosses services is one trace and one Flow diagram, also when the clocks of the machines differ.
+- Flow always fits the width of the page. Services open and close, one by one or all at once, and services, the calls
+  between them and classes can all be selected for details.
+- The Instances page also lists instances that stopped reporting.
+- `optic.traces.max-spans-per-trace` now applies to each service in a trace.
+- Applications that replace Optic beans: `TraceSummary`, `InstanceFilter`, `InstanceInfo` and `SignalFlusher` changed, and
+  there is a new `ConnectionStore`.
 - Traces show the request path: one span for each call into a `@Controller`, `@Service`, `@Repository`, `@Component`
   or Spring Data repository of the application. On by default; switch it off with
   `optic.traces.components.enabled=false`. A configured OTLP exporter receives these spans too.

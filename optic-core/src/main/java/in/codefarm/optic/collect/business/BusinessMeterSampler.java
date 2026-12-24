@@ -1,12 +1,11 @@
 package in.codefarm.optic.collect.business;
 
 import in.codefarm.optic.api.OpticMetrics;
-import in.codefarm.optic.collect.buffer.FlushHook;
+import in.codefarm.optic.collect.buffer.SampleSource;
 import in.codefarm.optic.histogram.LatencyHistogram;
 import in.codefarm.optic.model.BusinessMetricType;
 import in.codefarm.optic.model.BusinessSample;
 import in.codefarm.optic.model.InstanceId;
-import in.codefarm.optic.store.spi.MetricStore;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.FunctionCounter;
 import io.micrometer.core.instrument.FunctionTimer;
@@ -26,28 +25,25 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Samples every meter tagged {@code optic.business=true} on each flush and writes {@link BusinessSample}s for the
+ * Samples every meter tagged {@code optic.business=true} for each batch and returns {@link BusinessSample}s for the
  * current time bucket (LLD §8.5): counter deltas, gauge last values, timer counts with latency histograms. Runs only
  * on the flusher thread, so its state needs no locking.
  */
-public final class BusinessMeterSampler implements FlushHook {
+public final class BusinessMeterSampler implements SampleSource {
 
     private final Supplier<MeterRegistry> registry;
-    private final MetricStore store;
     private final BusinessTimings timings;
     private final long resolutionMillis;
     private Map<Meter.Id, Previous> previous = new HashMap<>();
 
-    public BusinessMeterSampler(
-            Supplier<MeterRegistry> registry, MetricStore store, BusinessTimings timings, Duration resolution) {
+    public BusinessMeterSampler(Supplier<MeterRegistry> registry, BusinessTimings timings, Duration resolution) {
         this.registry = registry;
-        this.store = store;
         this.timings = timings;
         this.resolutionMillis = resolution.toMillis();
     }
 
     @Override
-    public void onFlush(Instant now, InstanceId instance) {
+    public List<BusinessSample> sample(Instant now, InstanceId instance) {
         Instant bucketStart =
                 Instant.ofEpochMilli(Math.floorDiv(now.toEpochMilli(), resolutionMillis) * resolutionMillis);
         Map<Meter.Id, Previous> current = new HashMap<>();
@@ -62,9 +58,7 @@ public final class BusinessMeterSampler implements FlushHook {
             }
         }
         previous = current;
-        if (!samples.isEmpty()) {
-            store.writeBusiness(samples);
-        }
+        return samples;
     }
 
     private @Nullable BusinessSample sample(

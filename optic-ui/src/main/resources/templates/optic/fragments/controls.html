@@ -1,11 +1,21 @@
 <!DOCTYPE html>
 <html lang="en" xmlns:th="http://www.thymeleaf.org">
 <body>
-<!-- Instance selector and range buttons, shared by every page header. -->
+<!-- Service and instance selectors and range buttons, shared by every page header. -->
 <div class="controls" th:fragment="controls">
   <form class="controls" method="get" th:action="@{${ui.currentHref()}}">
     <input type="hidden" th:each="hidden : ${ui.currentParams()}" th:name="${hidden.key}" th:value="${hidden.value}">
     <input type="hidden" name="range" th:value="${ui.range().label()}">
+    <th:block th:if="${ui.hasManyServices() or ui.service() != null}">
+      <label for="service" class="sr-only">Service</label>
+      <select id="service" name="service" class="select" data-autosubmit>
+        <option value="" th:selected="${ui.service() == null}" th:text="|All services (${#lists.size(ui.services())})|">All services</option>
+        <option th:each="service : ${ui.services()}" th:value="${service}" th:text="${service}"
+                th:selected="${ui.isSelectedService(service)}">service</option>
+        <option th:if="${ui.service() != null and !ui.services().contains(ui.service())}" selected
+                th:value="${ui.service()}" th:text="${ui.service()}">service</option>
+      </select>
+    </th:block>
     <label for="instance" class="sr-only">Instance</label>
     <select id="instance" name="instance" class="select" data-autosubmit>
       <option value="" th:selected="${ui.instance() == null}" th:text="|All instances (${#lists.size(ui.instances())})|">All instances</option>
@@ -14,7 +24,7 @@
     </select>
     <button class="button no-js-only" type="submit">Apply</button>
   </form>
-  <nav class="segmented" aria-label="Time range">
+  <nav class="segmented" aria-label="Time range" th:fragment="ranges">
     <a th:each="preset : ${ui.ranges()}" th:href="@{${ui.rangeHref(preset)}}" th:text="${preset.label()}"
        th:attr="aria-current=${ui.isSelected(preset)} ? 'true' : null">15m</a>
   </nav>

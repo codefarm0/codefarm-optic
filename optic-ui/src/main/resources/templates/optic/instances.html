@@ -7,7 +7,7 @@
       <h1 class="page-title">Instances</h1>
       <div class="page-sub">
         <span class="live-dot ping" aria-hidden="true"></span>
-        <span>Application instances reporting to this Optic store</span>
+        <span>Application instances reporting to this Optic</span>
       </div>
     </div>
   </header>
@@ -22,6 +22,7 @@
           <th scope="col">Host</th>
           <th scope="col" class="num">Port</th>
           <th scope="col">Version</th>
+          <th scope="col">Optic</th>
           <th scope="col" class="num">Uptime</th>
           <th scope="col" class="num">Last heartbeat</th>
           <th scope="col">Status</th>
@@ -33,15 +34,15 @@
           <td th:text="${row.host()}">host</td>
           <td class="num" th:text="${row.port() < 0 ? '–' : row.port()}">8080</td>
           <td th:text="${row.version() != null ? row.version() : '–'}">1.0</td>
-          <td class="num" th:text="${fmt.elapsed(row.uptime(now))}">1 h</td>
+          <td th:text="${row.remote() == null ? 'runs this dashboard' : (row.remote().opticVersion() ?: 'version unknown') + ' · ' + fmt.elapsed(row.remote().resolution()) + ' buckets'}">0.2.0</td>
+          <td class="num" th:text="${row.active() ? fmt.elapsed(row.uptime(now)) : '–'}">1 h</td>
           <td class="num" th:text="|${fmt.elapsed(row.silence())} ago|">2s ago</td>
-          <td><span class="badge ok">Healthy</span></td>
+          <td><span class="badge" th:classappend="${row.active()} ? 'ok' : 'error'" th:text="${row.active()} ? 'Healthy' : 'Silent'">Healthy</span></td>
         </tr>
         </tbody>
       </table>
     </div>
-    <p class="empty" th:if="${rows.isEmpty()}">No instance has sent a heartbeat in the last minute.</p>
-    <p class="card-note">In embedded mode this is the local instance. Shared stores (v2) list every instance of the application.</p>
+    <p class="empty" th:if="${rows.isEmpty()}">No instance has reported yet.</p>
   </section>
 </div>
 </body>

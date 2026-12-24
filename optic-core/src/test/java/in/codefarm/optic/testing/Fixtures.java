@@ -19,6 +19,7 @@ public final class Fixtures {
     public static final Instant T0 = Instant.parse("2026-01-01T10:00:00Z");
     public static final InstanceId INSTANCE_A = new InstanceId("shop", "host-a", 8080, T0.minusSeconds(3600));
     public static final InstanceId INSTANCE_B = new InstanceId("shop", "host-b", 8080, T0.minusSeconds(3600));
+    public static final InstanceId PAYMENTS = new InstanceId("payments", "host-a", 8081, T0.minusSeconds(3600));
     public static final EndpointKey GET_ORDERS = new EndpointKey("GET", "/api/orders/{id}");
     public static final EndpointKey POST_ORDERS = new EndpointKey("POST", "/api/orders");
 
@@ -64,8 +65,29 @@ public final class Fixtures {
                 parentId == null ? Map.of("http.route", "/api/orders/{id}") : Map.of());
     }
 
+    /** The same span, reported by another instance. */
+    public static SpanRecord from(InstanceId instance, SpanRecord span) {
+        return new SpanRecord(
+                span.traceId(),
+                span.spanId(),
+                span.parentSpanId(),
+                span.name(),
+                span.kind(),
+                instance,
+                span.start(),
+                span.duration(),
+                span.status(),
+                span.errorType(),
+                span.errorMessage(),
+                span.attributes());
+    }
+
     public static LogRecord log(Instant at, LogLevel level, String message, @Nullable String traceId) {
-        return new LogRecord(
-                at, INSTANCE_A, level, "com.shop.OrderService", "main", message, traceId, null, null, null);
+        return log(INSTANCE_A, at, level, message, traceId);
+    }
+
+    public static LogRecord log(
+            InstanceId instance, Instant at, LogLevel level, String message, @Nullable String traceId) {
+        return new LogRecord(at, instance, level, "com.shop.OrderService", "main", message, traceId, null, null, null);
     }
 }

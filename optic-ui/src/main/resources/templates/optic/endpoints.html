@@ -36,10 +36,11 @@
         <tbody>
         <tr th:each="row : ${rows}">
           <td class="endpoint">
-            <a th:href="@{${ui.endpointHref(row.endpoint())}}">
+            <a th:href="@{${ui.endpointHref(row)}}">
               <span class="method" th:classappend="${row.endpoint().method() == 'GET'} ? 'get'" th:text="${row.endpoint().method()}">GET</span>
               <span th:text="${row.endpoint().route()}">/</span>
             </a>
+            <div class="muted" th:if="${ui.hasManyServices()}" th:text="${row.service()}">service</div>
           </td>
           <td class="num" th:text="${fmt.rate(row.perMinute())}">0</td>
           <td class="num" th:text="${fmt.duration(row.p50())}">0</td>
@@ -48,7 +49,7 @@
           <td class="num" th:classappend="${row.serverErrors() > 0} ? 'hot'" th:text="|${fmt.percent(row.errorRate())}%|">0%</td>
           <td class="num" th:text="${fmt.count(row.clientErrors())}">0</td>
           <td class="load"><div class="track thin"><span class="fill" th:style="${fmt.width(row.requests(), maxRequests)}"></span></div></td>
-          <td class="num"><a th:href="@{${ui.tracesHref(row.endpoint())}}">Traces</a></td>
+          <td class="num"><a th:href="@{${ui.tracesHref(row)}}">Traces</a></td>
         </tr>
         </tbody>
       </table>

@@ -6,12 +6,12 @@
 <th:block th:fragment="intro" th:with="path=${trace.path()},headline=${trace.path().headline()},step=${trace.path().headline().step()},caller=${trace.path().headline().caller()}">
   <p class="path-headline" th:switch="${headline.kind().name()}">
     <th:block th:case="'FAILED_CALL'">Failed calling <strong th:text="${step.target()}">host</strong><th:block th:if="${caller != null}"> from <strong th:text="${caller.name()}">caller</strong></th:block><th:block th:if="${step.failure().type() != null}" th:text="|: ${step.failure().type()}|">: error</th:block>.</th:block>
-    <th:block th:case="'FAILED'">Failed in <strong th:text="${step.name()}">step</strong><th:block th:if="${step.failure().type() != null}" th:text="| with ${step.failure().type()}|"> with error</th:block>.</th:block>
-    <th:block th:case="'ANSWERED'"><strong th:text="${step.name()}">step</strong> failed<th:block th:if="${step.failure().type() != null}" th:text="| with ${step.failure().type()}|"> with error</th:block><th:block th:if="${path.statusCode() != null}" th:text="|, answered with status ${path.statusCode()}|">, answered with status 404</th:block>.</th:block>
-    <th:block th:case="'HANDLED'">The request succeeded. <strong th:text="${step.name()}">step</strong> failed and its caller handled it.</th:block>
-    <th:block th:case="'REPEATED'"><strong th:text="${step.name()}">step</strong> <th:block th:text="|ran ${step.calls()} times and took ${fmt.duration(step.duration())} of ${fmt.duration(path.duration())}.|">ran 97 times.</th:block></th:block>
+    <th:block th:case="'FAILED'">Failed in <strong th:text="${step.name()}">step</strong><th:block th:if="${step.application() != path.application()}" th:text="| in ${step.application()}|"> in payments</th:block><th:block th:if="${step.failure().type() != null}" th:text="| with ${step.failure().type()}|"> with error</th:block>.</th:block>
+    <th:block th:case="'ANSWERED'"><strong th:text="${step.name()}">step</strong><th:block th:if="${step.application() != path.application()}" th:text="| in ${step.application()}|"> in payments</th:block> failed<th:block th:if="${step.failure().type() != null}" th:text="| with ${step.failure().type()}|"> with error</th:block><th:block th:if="${path.statusCode() != null}" th:text="|, answered with status ${path.statusCode()}|">, answered with status 404</th:block>.</th:block>
+    <th:block th:case="'HANDLED'">The request succeeded. <strong th:text="${step.name()}">step</strong><th:block th:if="${step.application() != path.application()}" th:text="| in ${step.application()}|"> in payments</th:block> failed and its caller handled it.</th:block>
+    <th:block th:case="'REPEATED'"><strong th:text="${step.name()}">step</strong><th:block th:if="${step.application() != path.application()}" th:text="| in ${step.application()}|"> in payments</th:block> <th:block th:text="|ran ${step.calls()} times and took ${fmt.duration(step.duration())} of ${fmt.duration(path.duration())}.|">ran 97 times.</th:block></th:block>
     <th:block th:case="'WAITED'">Most of the time went waiting for <strong th:text="${step.target()}">host</strong><th:block th:if="${caller != null}">, called by <strong th:text="${caller.name()}">caller</strong></th:block><th:block th:text="|: ${fmt.duration(step.ownTime())} of ${fmt.duration(path.duration())}.|">: 1 ms of 2 ms.</th:block></th:block>
-    <th:block th:case="*">Most of the time went to <strong th:text="${step.name()}">step</strong><th:block th:text="|: ${fmt.duration(step.ownTime())} of ${fmt.duration(path.duration())}.|">: 1 ms of 2 ms.</th:block></th:block>
+    <th:block th:case="*">Most of the time went to <strong th:text="${step.name()}">step</strong><th:block th:if="${step.application() != path.application()}" th:text="| in ${step.application()}|"> in payments</th:block><th:block th:text="|: ${fmt.duration(step.ownTime())} of ${fmt.duration(path.duration())}.|">: 1 ms of 2 ms.</th:block></th:block>
   </p>
   <div class="split" th:if="${path.hasNetworkCalls()}">
     <div class="split-bar" aria-hidden="true">
@@ -63,21 +63,60 @@
   </ol>
 </div>
 
-<!-- Finished diagram; optic.js only adds the animation. Needs: trace, flow, selected, view. -->
-<div class="flow-view" th:fragment="flow" th:with="path=${trace.path()}">
-  <div class="flow-bar" hidden>
-    <button class="button" type="button" data-flow-replay>Replay</button>
+<!-- Finished diagram; optic.js adds the animation and redraws it for the width of the page.
+     Needs: trace, flow, selected, view. -->
+<div id="flow-view" class="flow-view" th:fragment="flow" th:with="path=${trace.path()},traceId=${trace.summary().traceId()},open=${flow.options().open()},all=${flow.options().all()}"
+     th:data-url="@{${ui.flowHref(traceId, selected.spanId(), open, all)}}"
+     th:data-fragment="@{${ui.flowFragmentHref(traceId, open, all)}}"
+     th:data-room="${flow.options().width()}" th:data-cramped="${flow.cramped()}">
+  <div class="flow-bar">
+    <button class="button" type="button" data-flow-replay hidden>Replay</button>
+    <th:block th:if="${path.visits().size() > 1}" th:with="allServices=${T(in.codefarm.optic.query.OpenServices).all()},noService=${T(in.codefarm.optic.query.OpenServices).parse('none')}">
+      <a id="flow-expand" class="button" th:unless="${flow.allOpen()}" th:href="@{${ui.flowHref(traceId, selected.spanId(), allServices, all)}}"
+         th:hx-get="@{${ui.flowFragmentHref(traceId, allServices, all)}}" hx-target="#flow-view" hx-swap="outerHTML">Expand all</a>
+      <a id="flow-expand" class="button" th:if="${flow.allOpen()}" role="link" aria-disabled="true" tabindex="-1">Expand all</a>
+      <a id="flow-collapse" class="button" th:unless="${flow.allClosed()}" th:href="@{${ui.flowHref(traceId, selected.spanId(), noService, all)}}"
+         th:hx-get="@{${ui.flowFragmentHref(traceId, noService, all)}}" hx-target="#flow-view" hx-swap="outerHTML">Collapse all</a>
+      <a id="flow-collapse" class="button" th:if="${flow.allClosed()}" role="link" aria-disabled="true" tabindex="-1">Collapse all</a>
+    </th:block>
     <button class="button" type="button" data-flow-pause hidden>Pause</button>
     <span class="flow-caption"></span>
   </div>
-  <div class="flow-scroll" tabindex="0" role="group" aria-label="Flow of this request">
+  <div class="flow-stage" role="group" aria-label="Flow of this request">
     <div class="flow" th:style="${flow.style()}" th:data-width="${flow.width()}" th:data-height="${flow.height()}">
-      <div class="svc" th:each="box : ${flow.boxes()}" th:classappend="${(box.remote() ? 'remote ' : '') + (box.opaque() ? 'opaque' : '')}" th:style="${box.style()}">
-        <div class="svc-name" th:text="${box.name()}" th:title="${box.name()}">shop</div>
+      <div class="svc" th:each="box : ${flow.boxes()}" th:with="step=${box.step()},visit=${box.visit()}" th:data-id="${box.node()}" th:style="${box.style()}"
+           th:classappend="${(box.remote() ? 'remote ' : '') + (box.opaque() ? 'opaque ' : '') + (box.open() ? 'is-open ' : '') + (box.step().isFailed() ? 'failed' : '')}">
+        <a class="pick" th:data-span="${step.spanId()}" th:title="|Details of ${box.name()}|"
+           th:href="@{${ui.flowHref(traceId, step.spanId(), open, all)}}"
+           th:hx-get="@{${ui.spanFragmentHref(traceId, 'flow', step.spanId())}}"
+           hx-target="#span-panel" hx-swap="outerHTML"
+           th:attr="aria-pressed=${step.covers(selected.spanId())} ? 'true' : 'false'">
+          <b th:text="${box.name()}">shop</b>
+          <th:block th:if="${box.opaque()}">
+            <span class="route" th:text="${step.isFailed() ? step.failure().shortType() : 'Another service'}">Another service</span>
+            <span class="facts" th:text="${step.isFailed() ? 'Call failed' : 'No details inside'}">No details inside</span>
+          </th:block>
+          <th:block th:if="${!box.opaque() and !box.open()}">
+            <span class="route" th:text="${step.name()}">http post /pay</span>
+            <span class="facts" th:if="${visit.failedStep().isPresent()}"><strong>Failed here</strong></span>
+            <span class="facts" th:if="${visit.failedStep().isEmpty() and step.isFailed()}"><strong>Error passed on</strong></span>
+            <span class="facts" th:if="${visit.failedStep().isEmpty() and !step.isFailed()}"><strong th:text="${fmt.duration(visit.inside())}">20 ms</strong> <th:block th:text="|here · ${visit.classes()} ${visit.classes() == 1 ? 'class' : 'classes'}|">here · 3 classes</th:block></span>
+            <span class="share" aria-hidden="true"><i th:style="${fmt.width(visit.inside().toNanos(), path.duration().toNanos())}"></i></span>
+          </th:block>
+        </a>
+        <a class="toggle" th:if="${!box.opaque() and path.visits().size() > 1}" th:id="|toggle-${step.spanId()}|" th:data-toggle="${step.spanId()}"
+           role="button" th:attr="aria-expanded=${box.open()} ? 'true' : 'false'" th:aria-label="|${box.open() ? 'Collapse' : 'Expand'} ${box.name()}|"
+           th:title="|${box.open() ? 'Hide' : 'Show'} the classes of ${box.name()}|"
+           th:href="@{${ui.flowHref(traceId, selected.spanId(), box.toggled(), all)}}"
+           th:hx-get="@{${ui.flowFragmentHref(traceId, box.toggled(), all)}}" hx-target="#flow-view" hx-swap="outerHTML"><span><svg width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" stroke-width="2" aria-hidden="true"><path th:d="${box.open() ? 'M1.5 6h9' : 'M1.5 6h9M6 1.5v9'}"></path></svg></span></a>
       </div>
       <svg th:width="${flow.width()}" th:height="${flow.height()}" aria-hidden="true">
-        <path class="wire" th:each="wire : ${flow.wires()}" th:data-id="${wire.id()}" th:d="${wire.path()}"
-              th:classappend="${(wire.call() != null ? 'network ' : '') + (wire.failed() ? 'err' : '')}"></path>
+        <th:block th:each="wire : ${flow.wires()}">
+          <path class="hit" th:if="${wire.call() != null}" th:d="${wire.path()}" th:data-span="${wire.call().spanId()}"
+                th:hx-get="@{${ui.spanFragmentHref(traceId, 'flow', wire.call().spanId())}}" hx-target="#span-panel" hx-swap="outerHTML"></path>
+          <path class="wire" th:data-id="${wire.id()}" th:d="${wire.path()}"
+                th:classappend="${(wire.call() != null ? 'network ' : '') + (wire.failed() ? 'err' : '')}"></path>
+        </th:block>
         <circle class="dot" r="7"></circle>
       </svg>
       <div class="mark start" th:style="${flow.start().style()}">
@@ -88,31 +127,30 @@
         <span th:text="${(path.statusCode() != null ? path.statusCode() + ' · ' : '') + fmt.duration(path.roots().get(0).duration())}">201 · 48 ms</span>
       </div>
       <th:block th:each="wire : ${flow.wires()}">
-        <div class="wire-label" th:if="${wire.label() != null}" th:data-label="${wire.id()}" th:classappend="${wire.failed()} ? 'err'" th:style="${wire.label().style()}">
+        <a class="wire-label" th:if="${wire.label() != null}" th:data-label="${wire.id()}" th:classappend="${wire.failed()} ? 'err'" th:style="${wire.label().style()}"
+           title="Details of this call" th:data-span="${wire.call().spanId()}"
+           th:href="@{${ui.flowHref(traceId, wire.call().spanId(), open, all)}}"
+           th:hx-get="@{${ui.spanFragmentHref(traceId, 'flow', wire.call().spanId())}}"
+           hx-target="#span-panel" hx-swap="outerHTML"
+           th:attr="aria-pressed=${wire.call().covers(selected.spanId())} ? 'true' : 'false'">
           <span th:text="${wire.call().name()}">http get</span><br><span th:text="${fmt.duration(wire.call().duration())}">30 ms</span>
-        </div>
+        </a>
       </th:block>
       <th:block th:each="node : ${flow.nodes()}">
         <a class="node rest" th:if="${node.step() == null}" th:data-id="${node.id()}" th:style="${node.style()}"
-           th:href="@{${ui.href('/traces/' + trace.summary().traceId(), 'view', 'flow', 'all', 'true')}}">
+           th:href="@{${ui.flowHref(traceId, selected.spanId(), open, true)}}">
           <b th:text="|+${node.hiddenSteps()} more|">+3 more</b><small><span>Show all steps</span></small>
         </a>
         <a th:if="${node.step() != null}" th:with="step=${node.step()}" class="node" th:data-id="${node.id()}" th:data-span="${step.spanId()}" th:style="${node.style()}"
            th:title="${step.name()}"
-           th:classappend="${(node.opaque() ? 'opaque ' : '') + (step.isRepeated() ? 'many ' : '') + (step.isFailed() ? 'err ' : '') + (step.isFailed() and step.failure().origin() ? 'origin' : '')}"
-           th:href="@{${ui.traceHref(trace.summary().traceId(), view, step.spanId())}}"
+           th:classappend="${(step.isRepeated() ? 'many ' : '') + (step.isFailed() ? 'err ' : '') + (step.isFailed() and step.failure().origin() ? 'origin' : '')}"
+           th:href="@{${ui.flowHref(traceId, step.spanId(), open, all)}}"
            th:hx-get="@{${ui.spanFragmentHref(trace.summary().traceId(), 'flow', step.spanId())}}"
            hx-target="#span-panel" hx-swap="outerHTML"
            th:attr="aria-pressed=${step.covers(selected.spanId())} ? 'true' : 'false'">
-          <th:block th:if="${node.opaque()}">
-            <b th:text="${step.isFailed() ? step.failure().shortType() : 'Another service'}">Another service</b>
-            <small><span th:text="${step.isFailed() ? 'Call failed' : 'No details inside'}">No details inside</span></small>
-          </th:block>
-          <th:block th:unless="${node.opaque()}">
             <b><svg class="fail-mark" th:if="${step.isFailed()}" width="10" height="10" viewBox="0 0 10 10" role="img" aria-label="Failed"><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" stroke-width="2"></path></svg><span th:text="${step.title()}">OrderService</span></b>
             <small><span th:text="${step.subtitle()}">place</span><span th:text="${fmt.duration(step.ownTime())}">1 ms</span></small>
             <em th:style="${fmt.width(step.ownTime().toNanos(), path.duration().toNanos())}"></em>
-          </th:block>
           <span class="times" th:if="${step.isRepeated()}" th:text="|×${step.calls()}|">×2</span>
         </a>
       </th:block>
@@ -128,7 +166,7 @@
   </div>
   <p class="card-note" th:if="${flow.hiddenSteps() > 0}">
     <span th:text="|Showing the slowest and failed branches; ${fmt.count(flow.hiddenSteps())} steps are left out.|">left out</span>
-    <a th:href="@{${ui.href('/traces/' + trace.summary().traceId(), 'view', 'flow', 'all', 'true')}}">Show all</a>
+    <a th:href="@{${ui.flowHref(traceId, selected.spanId(), open, true)}}">Show all</a>
   </p>
 </div>
 </body>

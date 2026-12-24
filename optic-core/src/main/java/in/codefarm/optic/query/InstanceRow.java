@@ -15,6 +15,8 @@ import org.jspecify.annotations.Nullable;
  * @param startedAt JVM start time
  * @param lastHeartbeat last heartbeat
  * @param silence time since the last heartbeat
+ * @param active whether it was heard from in the last minute
+ * @param remote how it reports, or {@code null} for the instance Optic itself runs in
  */
 public record InstanceRow(
         String key,
@@ -24,9 +26,19 @@ public record InstanceRow(
         @Nullable String version,
         Instant startedAt,
         Instant lastHeartbeat,
-        Duration silence) {
+        Duration silence,
+        boolean active,
+        @Nullable Remote remote) {
 
     public Duration uptime(Instant now) {
         return Duration.between(startedAt, now);
     }
+
+    /**
+     * An instance that sends its data here.
+     *
+     * @param opticVersion its Optic version, if known
+     * @param resolution size of its HTTP buckets
+     */
+    public record Remote(@Nullable String opticVersion, Duration resolution) {}
 }

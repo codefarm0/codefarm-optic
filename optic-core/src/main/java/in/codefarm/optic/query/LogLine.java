@@ -9,6 +9,7 @@ import org.jspecify.annotations.Nullable;
  * One log record as the UI shows it.
  *
  * @param timestamp event time
+ * @param service application that logged it
  * @param instanceKey instance that logged it
  * @param level log level
  * @param logger logger name
@@ -21,6 +22,7 @@ import org.jspecify.annotations.Nullable;
  */
 public record LogLine(
         Instant timestamp,
+        String service,
         String instanceKey,
         LogLevel level,
         String logger,
@@ -34,6 +36,7 @@ public record LogLine(
     static LogLine of(LogRecord record) {
         return new LogLine(
                 record.timestamp(),
+                record.instance().application(),
                 record.instance().key(),
                 record.level(),
                 record.logger(),

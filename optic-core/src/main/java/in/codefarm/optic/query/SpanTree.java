@@ -9,7 +9,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Spans of one trace by parent, siblings in start order. A span whose parent is not stored is a root. */
+/**
+ * Spans of one trace by parent, siblings in start order. A span whose parent is not stored is a root; the one that has
+ * no parent at all comes first, because start times of different services may not compare.
+ */
 record SpanTree(List<SpanRecord> roots, Map<String, List<SpanRecord>> children) {
 
     static final Comparator<SpanRecord> BY_START = Comparator.comparing(SpanRecord::start);
@@ -27,7 +30,8 @@ record SpanTree(List<SpanRecord> roots, Map<String, List<SpanRecord>> children) 
                         .add(span);
             }
         }
-        roots.sort(BY_START);
+        roots.sort(Comparator.comparing((SpanRecord root) -> root.parentSpanId() != null)
+                .thenComparing(BY_START));
         children.values().forEach(siblings -> siblings.sort(BY_START));
         return new SpanTree(roots, children);
     }

@@ -2,9 +2,11 @@ package in.codefarm.optic.query;
 
 import static in.codefarm.optic.testing.Fixtures.INSTANCE_A;
 import static in.codefarm.optic.testing.Fixtures.INSTANCE_B;
+import static in.codefarm.optic.testing.Fixtures.PAYMENTS;
 import static in.codefarm.optic.testing.Fixtures.T0;
 import static in.codefarm.optic.testing.Fixtures.latencies;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.assertj.core.api.Assertions.within;
 
 import in.codefarm.optic.model.BusinessMetricType;
@@ -84,5 +86,17 @@ class BusinessMetricQueryTest {
             java.time.Instant start,
             double value) {
         return new BusinessSample(instance, name, type, tags, start, value, null);
+    }
+
+    @Test
+    void sameMetricInTwoServicesGivesTwoCards() {
+        store.writeBusiness(List.of(
+                sample(PAYMENTS, "orders.placed", BusinessMetricType.COUNTER, Map.of(), T0, 1),
+                sample(INSTANCE_A, "orders.placed", BusinessMetricType.COUNTER, Map.of(), T0, 6)));
+
+        assertThat(query.list(range, InstanceScope.all()))
+                .extracting(BusinessCard::service, BusinessCard::value)
+                .containsExactly(tuple("payments", 1.0), tuple("shop", 6.0));
+        assertThat(query.list(range, InstanceScope.ofService("shop"))).hasSize(1);
     }
 }

@@ -65,10 +65,15 @@ public final class OverviewQuery {
     }
 
     static List<EndpointRow> rowsByEndpoint(List<HttpBucket> buckets, TimeRange range) {
-        Map<EndpointKey, List<HttpBucket>> byEndpoint =
-                buckets.stream().collect(Collectors.groupingBy(HttpBucket::endpoint));
+        Map<ServiceEndpoint, List<HttpBucket>> byEndpoint = buckets.stream()
+                .collect(Collectors.groupingBy(
+                        bucket -> new ServiceEndpoint(bucket.instance().application(), bucket.endpoint())));
         return byEndpoint.entrySet().stream()
-                .map(entry -> EndpointRow.of(entry.getKey(), HttpStats.of(entry.getValue()), range))
+                .map(entry -> EndpointRow.of(
+                        entry.getKey().service(), entry.getKey().endpoint(), HttpStats.of(entry.getValue()), range))
                 .toList();
     }
+
+    /** Two services may serve the same method and route. */
+    private record ServiceEndpoint(String service, EndpointKey endpoint) {}
 }

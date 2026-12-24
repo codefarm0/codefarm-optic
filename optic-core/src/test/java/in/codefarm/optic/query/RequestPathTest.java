@@ -8,7 +8,9 @@ import in.codefarm.optic.model.InstanceId;
 import in.codefarm.optic.model.SpanKind;
 import in.codefarm.optic.testing.Fixtures;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class RequestPathTest {
@@ -216,5 +218,44 @@ class RequestPathTest {
 
         assertThat(path.spansServices()).isTrue();
         assertThat(path.steps().getLast().application()).isEqualTo("stock");
+    }
+
+    @Test
+    void describesEveryServiceOfTheRequest() {
+        RequestPath path = request(100, "200")
+                .component("place", "http", "Orders.place", 0, 99)
+                .call("call", "place", "payments", 10, 60, null)
+                .from(new InstanceId("payments", "host-p", 8080, Fixtures.T0))
+                .span("pay", "call", "http post /pay", SpanKind.SERVER, 15, 50, null, Map.of("status", "201"))
+                .component("charge", "pay", "Gateway.charge", 16, 40)
+                .component("audit", "charge", "Audit.write", 20, 5)
+                .path();
+
+        assertThat(path.visits()).extracting(ServiceVisit::name).containsExactly("shop", "payments");
+        ServiceVisit shop = path.visits().getFirst();
+        assertThat(shop.call()).isNull();
+        assertThat(shop.inside()).isEqualTo(Duration.ofMillis(40));
+        assertThat(shop.waiting()).isEqualTo(Duration.ofMillis(60));
+        assertThat(shop.calls()).extracting(PathStep::target).containsExactly("payments");
+        ServiceVisit payments = path.visits().getLast();
+        assertThat(payments.caller()).isNotNull();
+        assertThat(payments.caller().name()).isEqualTo("Orders.place");
+        assertThat(payments.entry().statusCode()).isEqualTo("201");
+        assertThat(payments.entry().instanceKey()).isEqualTo("payments@host-p:8080");
+        assertThat(payments.classes()).isEqualTo(2);
+        assertThat(payments.slowest(1)).extracting(PathStep::name).containsExactly("Gateway.charge");
+        assertThat(path.mainVisit()).isEqualTo(shop);
+        assertThat(path.visitOf("pay")).contains(payments);
+    }
+
+    @Test
+    void openServicesSurviveTheUrl() {
+        for (OpenServices open : List.of(
+                OpenServices.automatic(),
+                OpenServices.all(),
+                OpenServices.only(Set.of()),
+                OpenServices.only(Set.of("a1", "b2")))) {
+            assertThat(OpenServices.parse(open.toParameter())).isEqualTo(open);
+        }
     }
 }

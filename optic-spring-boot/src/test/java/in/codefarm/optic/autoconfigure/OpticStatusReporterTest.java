@@ -2,6 +2,7 @@ package in.codefarm.optic.autoconfigure;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import in.codefarm.optic.collect.remote.RemoteSink;
 import in.codefarm.optic.query.ConfigEntry;
 import in.codefarm.optic.query.ConfigReport;
 import in.codefarm.optic.query.FeatureStatus;
@@ -28,6 +29,7 @@ class OpticStatusReporterTest {
             OpticComponentAutoConfiguration.class,
             OpticLoggingAutoConfiguration.class,
             OpticBusinessAutoConfiguration.class,
+            OpticIngestAutoConfiguration.class,
             OpticUiAutoConfiguration.class);
 
     @Test
@@ -42,6 +44,31 @@ class OpticStatusReporterTest {
                     .startsWith("Optic ready at http://localhost:-1/optic (http metrics, traces, logs, business;")
                     .endsWith("store=memory)");
         });
+    }
+
+    @Test
+    void senderNamesItsReceiverAndReportsNoUiOrStore() {
+        new WebApplicationContextRunner()
+                .withConfiguration(ALL)
+                .withPropertyValues("optic.url=http://localhost:8080/optic")
+                .run(context -> {
+                    OpticStatusReporter reporter = context.getBean(OpticStatusReporter.class);
+                    assertThat(byName(reporter.report())).doesNotContainKeys("ui", "store", "ingest");
+                    assertThat(reporter.banner(reporter.features()))
+                            .isEqualTo("Optic sends data to http://localhost:8080/optic (no local dashboard)");
+                    assertThat(context)
+                            .doesNotHaveBean("opticOverviewController")
+                            .doesNotHaveBean("opticIngestController");
+                });
+    }
+
+    @Test
+    void senderWorksWithoutThymeleafAndOnWebFlux() {
+        new ReactiveWebApplicationContextRunner()
+                .withConfiguration(ALL)
+                .withPropertyValues("optic.url=http://localhost:8080/optic")
+                .withClassLoader(new FilteredClassLoader("org.thymeleaf"))
+                .run(context -> assertThat(context).hasNotFailed().hasSingleBean(RemoteSink.class));
     }
 
     @Test
@@ -88,7 +115,10 @@ class OpticStatusReporterTest {
         new WebApplicationContextRunner()
                 .withConfiguration(ALL)
                 .withConfiguration(AutoConfigurations.of(AopAutoConfiguration.class))
-                .withPropertyValues("optic.traces.components.packages=in.codefarm.optic.autoconfigure")
+                .withPropertyValues(
+                        "optic.traces.components.packages=in.codefarm.optic.autoconfigure",
+                        // Its controller is in the traced package only here.
+                        "optic.ingest.enabled=false")
                 .withUserConfiguration(Traced.class, FinalService.class)
                 .run(context -> {
                     ConfigReport report =

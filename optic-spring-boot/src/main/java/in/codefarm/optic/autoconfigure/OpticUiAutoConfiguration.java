@@ -4,6 +4,7 @@ import in.codefarm.optic.autoconfigure.ui.OnSecuredUiAccessCondition;
 import in.codefarm.optic.autoconfigure.ui.OnUiAccessEnabledCondition;
 import in.codefarm.optic.autoconfigure.ui.OpticLocalhostAccessFilter;
 import in.codefarm.optic.autoconfigure.ui.OpticUiWebMvcConfigurer;
+import in.codefarm.optic.collect.remote.WireFormat;
 import in.codefarm.optic.instance.InstanceIdentity;
 import in.codefarm.optic.query.BusinessMetricQuery;
 import in.codefarm.optic.query.ConfigReportSource;
@@ -11,6 +12,8 @@ import in.codefarm.optic.query.EndpointQuery;
 import in.codefarm.optic.query.InstanceQuery;
 import in.codefarm.optic.query.LogQuery;
 import in.codefarm.optic.query.OverviewQuery;
+import in.codefarm.optic.query.ServiceMapQuery;
+import in.codefarm.optic.query.ServiceQuery;
 import in.codefarm.optic.query.TraceQuery;
 import in.codefarm.optic.ui.view.UiSettings;
 import in.codefarm.optic.ui.web.BusinessController;
@@ -21,6 +24,8 @@ import in.codefarm.optic.ui.web.LogsController;
 import in.codefarm.optic.ui.web.OpticModelAdvice;
 import in.codefarm.optic.ui.web.OverviewController;
 import in.codefarm.optic.ui.web.SeriesApiController;
+import in.codefarm.optic.ui.web.ServiceMapController;
+import in.codefarm.optic.ui.web.ServicesController;
 import in.codefarm.optic.ui.web.TracesController;
 import java.time.Clock;
 import org.slf4j.Logger;
@@ -101,7 +106,7 @@ public final class OpticUiAutoConfiguration {
 
     @Bean
     TracesController opticTracesController(TraceQuery traces) {
-        return new TracesController(traces);
+        return new TracesController(traces, CLOCK);
     }
 
     @Bean
@@ -112,6 +117,16 @@ public final class OpticUiAutoConfiguration {
     @Bean
     InstancesController opticInstancesController(InstanceQuery instances) {
         return new InstancesController(instances, CLOCK);
+    }
+
+    @Bean
+    ServicesController opticServicesController(ServiceQuery services) {
+        return new ServicesController(services);
+    }
+
+    @Bean
+    ServiceMapController opticServiceMapController(ServiceMapQuery serviceMap) {
+        return new ServiceMapController(serviceMap);
     }
 
     @Bean
@@ -133,7 +148,7 @@ public final class OpticUiAutoConfiguration {
         @Bean
         FilterRegistrationBean<OpticLocalhostAccessFilter> opticLocalhostAccessFilter(OpticProperties properties) {
             String path = properties.ui().path();
-            var registration = new FilterRegistrationBean<>(new OpticLocalhostAccessFilter());
+            var registration = new FilterRegistrationBean<>(new OpticLocalhostAccessFilter(path + WireFormat.PATH));
             registration.addUrlPatterns(path, path + "/*");
             registration.setName("opticLocalhostAccessFilter");
             registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 10);

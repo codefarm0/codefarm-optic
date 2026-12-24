@@ -13,6 +13,11 @@ tasks.named<JavaCompile>("compileJava") {
     options.compilerArgs.add("-Xdoclint:all,-missing")
 }
 
+// Read at runtime: services tell the receiving Optic which version they run.
+tasks.named<Jar>("jar") {
+    manifest { attributes("Implementation-Version" to project.version) }
+}
+
 tasks.withType<Javadoc>().configureEach {
     (options as StandardJavadocDocletOptions).apply {
         addStringOption("Xdoclint:all,-missing", "-quiet")

@@ -4,11 +4,13 @@ import in.codefarm.optic.model.InstanceId;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Restricts a query to one instance, or none.
+ * Restricts a query to one application, one instance, or neither.
  *
+ * @param application {@link InstanceId#application()} to match, or {@code null} for all applications
  * @param instanceKey {@link InstanceId#key()} of the instance, or {@code null} for all instances
  */
-public record InstanceFilter(@Nullable String instanceKey) {
+public record InstanceFilter(
+        @Nullable String application, @Nullable String instanceKey) {
 
     /**
      * Matches every instance.
@@ -16,7 +18,7 @@ public record InstanceFilter(@Nullable String instanceKey) {
      * @return a filter without restriction
      */
     public static InstanceFilter all() {
-        return new InstanceFilter(null);
+        return new InstanceFilter(null, null);
     }
 
     /**
@@ -26,16 +28,18 @@ public record InstanceFilter(@Nullable String instanceKey) {
      * @return whether the instance matches
      */
     public boolean matches(InstanceId instance) {
-        return matchesKey(instance.key());
+        return matches(instance.application(), instance.key());
     }
 
     /**
-     * Tests an instance key against this filter.
+     * Tests an instance by its application and key.
      *
+     * @param instanceApplication {@link InstanceId#application()} to test
      * @param key {@link InstanceId#key()} to test
-     * @return whether the key matches
+     * @return whether the instance matches
      */
-    public boolean matchesKey(String key) {
-        return instanceKey == null || instanceKey.equals(key);
+    public boolean matches(String instanceApplication, String key) {
+        return (application == null || application.equals(instanceApplication))
+                && (instanceKey == null || instanceKey.equals(key));
     }
 }

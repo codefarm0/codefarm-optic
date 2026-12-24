@@ -2,6 +2,7 @@ package in.codefarm.optic.autoconfigure;
 
 import in.codefarm.optic.model.BusinessMetricType;
 import in.codefarm.optic.model.LogLevel;
+import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -14,6 +15,9 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * Configuration properties for Codefarm Optic.
  *
  * @param enabled Whether Optic is enabled.
+ * @param url Address of the Optic that receives this service's data, for example "http://localhost:8080/optic"; this
+ * service then runs no dashboard of its own.
+ * @param token Shared secret between services and the Optic they send to; use the same value on both sides.
  * @param flushInterval Time between two flushes of buffered signals to the stores.
  * @param metrics Metrics storage settings.
  * @param http HTTP request collection settings.
@@ -23,11 +27,14 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param buffer Signal buffer settings.
  * @param store Store settings.
  * @param ui Built-in UI settings.
+ * @param ingest Settings for receiving data from other services.
  * @param redact Redaction settings.
  */
 @ConfigurationProperties("optic")
 public record OpticProperties(
         @DefaultValue("true") boolean enabled,
+        @Nullable URI url,
+        @Nullable String token,
         @DefaultValue("2s") Duration flushInterval,
         @DefaultValue Metrics metrics,
         @DefaultValue Http http,
@@ -37,12 +44,26 @@ public record OpticProperties(
         @DefaultValue Buffer buffer,
         @DefaultValue Store store,
         @DefaultValue Ui ui,
+        @DefaultValue Ingest ingest,
         @DefaultValue Redact redact) {
+
+    private static final Pattern HEADER_SAFE = Pattern.compile("[!-~]+");
 
     // DECISION: validated in compact constructors instead of @Validated so Optic does not force a Bean Validation
     // provider onto host applications. Invalid values fail startup with a binding error naming the property.
     public OpticProperties {
         requirePositive(flushInterval, "optic.flush-interval");
+        url = url == null || url.toString().isBlank() ? null : url;
+        if (url != null && !isHttpAddress(url)) {
+            throw new IllegalArgumentException(
+                    "optic.url must be an absolute http or https address such as http://localhost:8080/optic but was '"
+                            + url + "'");
+        }
+        token = token == null || token.isBlank() ? null : token.strip();
+        if (token != null && !HEADER_SAFE.matcher(token).matches()) {
+            // Never repeat the value: it is a secret.
+            throw new IllegalArgumentException("optic.token must contain only visible ASCII characters");
+        }
     }
 
     /**
@@ -52,12 +73,14 @@ public record OpticProperties(
      * @param resolution Size of one time bucket; at least 1s.
      * @param retention How long buckets are kept; at least the resolution.
      * @param maxSeries Maximum number of stored series (endpoint or business metric per instance).
+     * @param maxConnections Maximum number of connections between services shown on the service map.
      */
     public record Metrics(
             @DefaultValue("true") boolean enabled,
             @DefaultValue("10s") Duration resolution,
             @DefaultValue("1h") Duration retention,
-            @DefaultValue("500") int maxSeries) {
+            @DefaultValue("500") int maxSeries,
+            @DefaultValue("500") int maxConnections) {
 
         public Metrics {
             if (resolution.toSeconds() < 1) {
@@ -67,6 +90,7 @@ public record OpticProperties(
                 throw new IllegalArgumentException("optic.metrics.retention must not be shorter than the resolution");
             }
             requirePositive(maxSeries, "optic.metrics.max-series");
+            requirePositive(maxConnections, "optic.metrics.max-connections");
         }
     }
 
@@ -85,7 +109,7 @@ public record OpticProperties(
      *
      * @param enabled Whether finished spans are captured.
      * @param maxTraces Maximum number of recent traces kept.
-     * @param maxSpansPerTrace Maximum number of spans kept per trace.
+     * @param maxSpansPerTrace Maximum number of spans kept per trace and service.
      * @param keepErrors Number of most recent error traces kept in addition to recent traces.
      * @param keepSlowest Number of slowest traces kept in addition to recent traces.
      * @param components Request path settings.
@@ -269,6 +293,13 @@ public record OpticProperties(
         }
     }
 
+    /**
+     * Settings for receiving data from other services.
+     *
+     * @param enabled Whether this Optic accepts data from services whose optic.url points to it.
+     */
+    public record Ingest(@DefaultValue("true") boolean enabled) {}
+
     /** Who may open the UI (LLD §11). */
     public enum UiAccess {
         /** Only loopback clients; behaves like {@link #ROLE} when Spring Security is present. */
@@ -289,6 +320,13 @@ public record OpticProperties(
     public record Redact(
             @DefaultValue("(?i).*(password|secret|token|authorization|cookie).*")
             String attributePatterns) {}
+
+    private static boolean isHttpAddress(URI url) {
+        return url.getHost() != null
+                && url.getQuery() == null
+                && url.getFragment() == null
+                && ("http".equalsIgnoreCase(url.getScheme()) || "https".equalsIgnoreCase(url.getScheme()));
+    }
 
     private static void requirePositive(Duration value, String name) {
         if (value.isZero() || value.isNegative()) {

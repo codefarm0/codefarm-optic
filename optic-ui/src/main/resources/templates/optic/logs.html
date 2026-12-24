@@ -15,6 +15,7 @@
 
   <form class="card filters" method="get" th:action="@{${ui.path() + '/logs'}}" aria-label="Log filters">
     <input type="hidden" name="range" th:value="${ui.range().label()}">
+    <input type="hidden" name="service" th:if="${ui.service() != null}" th:value="${ui.service()}">
     <input type="hidden" name="instance" th:if="${ui.instance() != null}" th:value="${ui.instance()}">
     <label class="sr-only" for="level">Minimum level</label>
     <select id="level" name="level" class="select">
@@ -34,9 +35,10 @@
            th:attr="hx-trigger=${live} ? 'every 3s' : null, hx-swap=${live} ? 'outerHTML' : null">
     <div class="console" th:if="${!page.lines().isEmpty()}">
       <div class="console-inner">
-        <div class="log-line" th:each="line : ${page.lines()}">
+        <div class="log-line" th:each="line : ${page.lines()}" th:classappend="${ui.hasManyServices()} ? 'with-service'">
           <span class="t" th:text="${fmt.timeMillis(line.timestamp())}" th:title="${fmt.dateTime(line.timestamp())}">time</span>
           <span class="lvl" th:classappend="${line.level().name()}" th:text="${line.level().name()}">INFO</span>
+          <span class="log-service" th:if="${ui.hasManyServices()}" th:text="${line.service()}" th:title="${line.instanceKey()}">service</span>
           <span class="ref">
             <a th:if="${line.traceId() != null}" th:href="@{${ui.traceHref(line.traceId())}}"
                th:title="|Open trace ${line.traceId()}|" th:text="${fmt.shortId(line.traceId())}">trace</a>

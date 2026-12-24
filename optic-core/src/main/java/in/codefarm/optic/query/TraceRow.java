@@ -3,6 +3,7 @@ package in.codefarm.optic.query;
 import in.codefarm.optic.store.spi.TraceSummary;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -16,6 +17,7 @@ import org.jspecify.annotations.Nullable;
  * @param error whether any span failed
  * @param spanCount number of spans
  * @param instanceKey instance of the root span
+ * @param services applications that handled a request in this trace, the first one called first
  */
 public record TraceRow(
         String traceId,
@@ -25,7 +27,12 @@ public record TraceRow(
         Duration duration,
         boolean error,
         int spanCount,
-        String instanceKey) {
+        String instanceKey,
+        List<String> services) {
+
+    public TraceRow {
+        services = List.copyOf(services);
+    }
 
     static TraceRow of(TraceSummary summary) {
         return new TraceRow(
@@ -36,6 +43,10 @@ public record TraceRow(
                 summary.duration(),
                 summary.isError(),
                 summary.spanCount(),
-                summary.instance().key());
+                summary.instance().key(),
+                summary.requests().stream()
+                        .map(request -> request.instance().application())
+                        .distinct()
+                        .toList());
     }
 }

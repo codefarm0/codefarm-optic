@@ -8,7 +8,6 @@ import in.codefarm.optic.collect.business.BusinessMetricRegistrar;
 import in.codefarm.optic.collect.business.BusinessMetricRule;
 import in.codefarm.optic.collect.business.BusinessTimings;
 import in.codefarm.optic.collect.business.TagValueGuard;
-import in.codefarm.optic.store.spi.MetricStore;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Metrics;
 import java.util.List;
@@ -55,15 +54,9 @@ public final class OpticBusinessAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     BusinessMeterSampler opticBusinessMeterSampler(
-            ObjectProvider<MeterRegistry> registry,
-            MetricStore metricStore,
-            BusinessTimings timings,
-            OpticProperties properties) {
+            ObjectProvider<MeterRegistry> registry, BusinessTimings timings, OpticProperties properties) {
         return new BusinessMeterSampler(
-                registrySupplier(registry),
-                metricStore,
-                timings,
-                properties.metrics().resolution());
+                registrySupplier(registry), timings, properties.metrics().resolution());
     }
 
     /**

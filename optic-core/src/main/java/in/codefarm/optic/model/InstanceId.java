@@ -16,6 +16,16 @@ public record InstanceId(String application, String host, int port, Instant star
         return application + "@" + host + ":" + port;
     }
 
+    /** Whether both are the same application on the same host and port, possibly before and after a restart. */
+    public boolean isSameAs(InstanceId other) {
+        return key().equals(other.key());
+    }
+
+    /** This id or the other one, whichever started later. */
+    public InstanceId latest(InstanceId other) {
+        return other.startedAt.isAfter(startedAt) ? other : this;
+    }
+
     public InstanceId withPort(int newPort) {
         return new InstanceId(application, host, newPort, startedAt);
     }
